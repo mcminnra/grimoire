@@ -3,19 +3,21 @@ use std::io;
 use std::path::PathBuf;
 
 use super::log::Log;
+use crate::error::AppError;
 
 // TODO: This should exist in settings once that feature exists
 const GAME_LOG_DIR: &str = "tank/sync/logs/games";
 
-/// Load game logs, one [`Log`] per `.md` file sorted by path. Per-file failures are on [`Log::error`].
+// TODO: eventually we'll want this function to read settings, but for now it's hardcoded path
+/// Loads game logs, one [`Log`] per `.md` file, sorted by path.
 ///
-/// TODO: eventually we'll want this function to read settings, but for now it's hardcoded path
+/// Per-file failures are recorded on [`Log::error`] instead of failing the whole load.
 ///
 /// # Errors
-/// - Fails if the home directory is unknown or the log directory cannot be listed.
-/// - Fails if the log directory doesn't exist or isn't a directory.
-/// - Fails if any `.md` file name isn't a valid key, see [`Log::load`].
-pub fn load_logs() -> io::Result<Vec<Log>> {
+///
+/// - [`AppError::LogDirMissing`] if the log directory doesn't exist.
+/// - [`AppError::Io`] if the home directory is unknown, the log path isn't a directory, the directory can't be listed, or a `.md` file name isn't a valid key (see [`Log::load`]).
+pub fn load_logs() -> Result<Vec<Log>, AppError> {
     // Check home
     let home = std::env::home_dir()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory not found"))?;
@@ -28,15 +30,13 @@ pub fn load_logs() -> io::Result<Vec<Log>> {
             return Err(io::Error::new(
                 io::ErrorKind::NotADirectory,
                 format!("log path is not a directory: {}", dir.display()),
-            ));
+            )
+            .into());
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("log directory not found: {}", dir.display()),
-            ));
+            return Err(AppError::LogDirMissing(dir));
         }
-        Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", dir.display()))),
+        Err(e) => return Err(AppError::Io(format!("{}: {e}", dir.display()))),
     }
 
     // Collect `.md` files
@@ -51,5 +51,8 @@ pub fn load_logs() -> io::Result<Vec<Log>> {
     paths.sort();
 
     // Parse logs
-    paths.into_iter().map(Log::load).collect()
+    Ok(paths
+        .into_iter()
+        .map(Log::load)
+        .collect::<io::Result<_>>()?)
 }

@@ -1152,6 +1152,7 @@ dependencies = [
  "jiff 1.0.2",
  "serde",
  "serde-saphyr",
+ "serde_json",
  "tauri",
  "tauri-build",
  "thiserror 2.0.21",

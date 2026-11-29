@@ -15,9 +15,12 @@ export interface TagRating {
 }
 
 /**
- * Counts logs per status, in `STATUSES` order, with a trailing null entry for unset statuses.
+ * Counts logs per status.
  *
- * @param logs Logs to count.
+ * @remarks
+ * Entries follow {@link STATUSES} order, with a trailing null entry for logs without a status.
+ *
+ * @param logs - Logs to count.
  * @returns One entry per status, including zero counts.
  */
 export function statusCounts(logs: ValidLog[]): StatusCount[] {
@@ -35,7 +38,7 @@ export function statusCounts(logs: ValidLog[]): StatusCount[] {
 /**
  * Averages ratings per tag over logs that have both a rating and tags.
  *
- * @param logs Logs to aggregate. Unrated logs are ignored.
+ * @param logs - Logs to aggregate. Unrated logs are ignored.
  * @returns One entry per tag, highest average first, ties broken by count then name.
  */
 export function averageRatingByTag(logs: ValidLog[]): TagRating[] {

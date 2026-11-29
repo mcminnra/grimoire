@@ -1,25 +1,37 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
 use std::sync::{Mutex, MutexGuard};
 
+use crate::error::AppError;
 use crate::parse::log::Log;
 use crate::parse::parse::load_logs;
 
 pub type AppState = Mutex<LogStore>;
 
 /// Locks the store.
-pub fn lock(state: &AppState) -> io::Result<MutexGuard<'_, LogStore>> {
-    state.lock().map_err(|e| io::Error::other(e.to_string()))
+///
+/// # Errors
+///
+/// - [`AppError::Internal`] if the lock is poisoned, meaning an earlier command panicked mid-update.
+pub fn lock(state: &AppState) -> Result<MutexGuard<'_, LogStore>, AppError> {
+    state.lock().map_err(|e| AppError::Internal(e.to_string()))
 }
 
+/// Every log in the log directory, keyed by file name.
+///
+/// The backend's source of truth for the frontend.
 #[derive(Debug, Default)]
 pub struct LogStore {
     logs: Option<BTreeMap<String, Log>>,
 }
 
 impl LogStore {
-    pub fn logs(&mut self) -> io::Result<&mut BTreeMap<String, Log>> {
+    /// Returns every log, loading the log directory on the first call.
+    ///
+    /// # Errors
+    ///
+    /// - Propagates [`load_logs`] errors on the first call.
+    pub fn logs(&mut self) -> Result<&mut BTreeMap<String, Log>, AppError> {
         let logs = match self.logs.take() {
             Some(logs) => logs,
             None => load_logs()?
@@ -30,18 +42,33 @@ impl LogStore {
         Ok(self.logs.insert(logs))
     }
 
-    pub fn get(&mut self, file_name: &str) -> io::Result<Option<&Log>> {
+    /// Returns the log keyed by `file_name`, or `None` if there isn't one.
+    ///
+    /// # Errors
+    ///
+    /// - Propagates [`load_logs`] errors on the first call.
+    pub fn get(&mut self, file_name: &str) -> Result<Option<&Log>, AppError> {
         Ok(self.logs()?.get(file_name))
     }
 
-    pub fn save(&mut self, file_name: &str, source: String) -> io::Result<&Log> {
-        let log = self.logs()?.get_mut(file_name).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("no log named {file_name}"))
-        })?;
+    /// Writes `source` to the log's file and replaces the log with the re-parsed result.
+    ///
+    /// Invalid frontmatter still writes, and comes back with [`Log::error`] set.
+    ///
+    /// # Errors
+    ///
+    /// - [`AppError::NotFound`] if no log has that file name.
+    /// - [`AppError::Io`] if the write fails.
+    /// - Propagates [`load_logs`] errors on the first call.
+    pub fn save(&mut self, file_name: &str, source: String) -> Result<&Log, AppError> {
+        let log = self
+            .logs()?
+            .get_mut(file_name)
+            .ok_or_else(|| AppError::NotFound(file_name.to_owned()))?;
 
         // TODO(agent): write to a temp file and rename so a crash mid-write can't truncate the log
         fs::write(log.path(), &source)
-            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", log.path().display())))?;
+            .map_err(|e| AppError::Io(format!("{}: {e}", log.path().display())))?;
 
         *log = Log::parse(log.path().to_owned(), source)?;
         Ok(log)
@@ -93,6 +120,6 @@ mod tests {
     fn save_unknown_file_name_is_not_found() {
         let (mut store, _) = store_with("known.md", "---\ntitle: Foo\n---\n");
         let error = store.save("unknown.md", String::new()).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(error, AppError::NotFound("unknown.md".into()));
     }
 }

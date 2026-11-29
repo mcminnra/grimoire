@@ -16,7 +16,7 @@ pub enum LogError {
 }
 
 impl LogError {
-    /// Stable camelCase name of the variant for the frontend.
+    /// Returns the stable camelCase name of the variant for the frontend.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Io(_) => "io",

@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +20,13 @@ pub struct Log {
 }
 
 impl Log {
-    /// Read and parse the log file at `path`.
+    /// Reads and parses the log file at `path`.
+    ///
+    /// A failed read is recorded on [`Log::error`] instead of returned.
+    ///
+    /// # Errors
+    ///
+    /// - [`io::ErrorKind::InvalidData`] if `path` has no file name or it isn't valid UTF-8, see [`Log::file_name`].
     pub fn load(path: PathBuf) -> io::Result<Self> {
         let file_name = Self::key(&path)?;
         Ok(match fs::read_to_string(&path) {
@@ -30,33 +35,45 @@ impl Log {
         })
     }
 
-    /// Parse `source` as the contents of the log file at `path`
+    /// Parses `source` as the contents of the log file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// - [`io::ErrorKind::InvalidData`] if `path` has no file name or it isn't valid UTF-8, see [`Log::file_name`].
     pub fn parse(path: PathBuf, source: String) -> io::Result<Self> {
         let file_name = Self::key(&path)?;
         Ok(Self::from_source(path, file_name, source))
     }
 
-    /// Full path to the file on disk
+    /// Returns the full path to the file on disk.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// The log's unique key, the exact UTF-8 file name of [`Log::path`]
+    /// Returns the log's unique key, the exact UTF-8 file name of [`Log::path`].
     pub fn file_name(&self) -> &str {
         &self.file_name
     }
 
-    /// Constructs a valid file_name utf key
+    /// Returns the file name of `path` as the log's key.
+    ///
+    /// # Errors
+    ///
+    /// - [`io::ErrorKind::InvalidData`] if `path` has no file name.
+    /// - [`io::ErrorKind::InvalidData`] if the file name isn't valid UTF-8.
     fn key(path: &Path) -> io::Result<String> {
-        path.file_name()
-            .and_then(OsStr::to_str)
+        let invalid = |reason: &str| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{reason}: {}", path.display()),
+            )
+        };
+        let name = path
+            .file_name()
+            .ok_or_else(|| invalid("log path has no file name"))?;
+        name.to_str()
             .map(str::to_owned)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("log file name is not valid UTF-8: {}", path.display()),
-                )
-            })
+            .ok_or_else(|| invalid("log file name is not valid UTF-8"))
     }
 
     /// Builds a log that failed to load, with no metadata or body.
@@ -71,7 +88,7 @@ impl Log {
         }
     }
 
-    /// Parse `source` into a log keyed by `file_name`
+    /// Parses `source` into a log keyed by `file_name`.
     fn from_source(path: PathBuf, file_name: String, source: String) -> Self {
         let (frontmatter, body) = match split_frontmatter(&source) {
             Ok(split) => split,
@@ -95,13 +112,12 @@ impl Log {
 
 /// Splits `source` on the leading `---` frontmatter fences into owned `(frontmatter, body)`.
 ///
-/// The first line must be `---`. The frontmatter runs until the next line that is
-/// exactly `---`. Everything after that line is the body.
+/// The first line must be `---`. The frontmatter runs until the next line that is exactly `---`. Everything after that line is the body.
 ///
 /// # Errors
 ///
-/// Returns [`LogError::MissingFrontmatter`] or [`LogError::UnclosedFrontmatter`]
-/// when the opening or closing fence is missing.
+/// - [`LogError::MissingFrontmatter`] if the opening fence is missing.
+/// - [`LogError::UnclosedFrontmatter`] if the closing fence is missing.
 fn split_frontmatter(source: &str) -> Result<(String, String), LogError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut lines = source.split_inclusive('\n');
@@ -123,12 +139,11 @@ fn split_frontmatter(source: &str) -> Result<(String, String), LogError> {
     Err(LogError::UnclosedFrontmatter)
 }
 
-/// Deserialize frontmatter YAML into [`LogMetadata`].
+/// Deserializes frontmatter YAML into [`LogMetadata`].
 ///
 /// # Errors
 ///
-/// Returns [`LogError::Parse`] when the frontmatter is invalid YAML, doesn't match the
-/// [`LogMetadata`] shape, or fails a value check like [`Rating`].
+/// - [`LogError::Parse`] if the frontmatter is invalid YAML, doesn't match the [`LogMetadata`] shape, or fails a value check like [`Rating`].
 fn parse_metadata(frontmatter: &str) -> Result<LogMetadata, LogError> {
     // NOTE: re-adding the `---` fence keeps YAML error line numbers equal to file line numbers
     let yaml = format!("---\n{frontmatter}");
@@ -189,7 +204,7 @@ impl Rating {
     pub const MIN: u8 = 1;
     pub const MAX: u8 = 5;
 
-    /// The rating as a plain number.
+    /// Returns the rating as a plain number.
     pub fn get(self) -> u8 {
         self.0
     }
@@ -379,22 +394,26 @@ provider_ids:
     fn missing_file_name_is_an_error() {
         let error = Log::parse("logs/..".into(), String::new()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("no file name"), "{error}");
     }
 
     // NOTE: unix only since Windows paths can't be built from raw bytes
     #[cfg(unix)]
     #[test]
     fn non_utf8_file_name_is_an_error_not_lossy() {
+        use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         let path = Path::new("logs").join(OsStr::from_bytes(b"\xff.md"));
         let error = Log::load(path).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("not valid UTF-8"), "{error}");
     }
 
     // NOTE: unix only since Windows paths can't be built from raw bytes
     #[cfg(unix)]
     #[test]
     fn non_utf8_directory_is_fine() {
+        use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         let path = Path::new(OsStr::from_bytes(b"\xff")).join("a.md");
         assert_eq!(Log::key(&path).unwrap(), "a.md");

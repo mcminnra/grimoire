@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { AppError } from "$lib/error";
 
 // NOTE: These types mirror the serialized Rust types in `src-tauri/src/parse/` (log.rs, error.rs) and the commands in `src-tauri/src/lib.rs`. Keep them in sync by hand.
 
@@ -84,7 +85,7 @@ export type ValidLog = LogView & {
 /**
  * Narrows a log to one that loaded cleanly.
  *
- * @param log Log to check.
+ * @param log - Log to check.
  * @returns True when the log has no error.
  */
 export function isValidLog(log: LogView): log is ValidLog {
@@ -95,10 +96,16 @@ export function isValidLog(log: LogView): log is ValidLog {
 export const LOG_CHANGED = "log-changed";
 
 /**
- * Fetches every log from the backend. The first call loads the log directory.
+ * Fetches every log from the backend.
+ *
+ * @remarks
+ * The first call loads the log directory.
  *
  * @returns All logs, valid and failed, sorted by file name.
- * @throws The backend's message if the log directory cannot be loaded.
+ * @throws {@link AppError}
+ * - `logDirMissing` if the log directory doesn't exist.
+ * - `io` if the log directory can't be loaded.
+ * - `internal` if the backend store lock is poisoned.
  */
 export function getLogs(): Promise<LogView[]> {
   return invoke<LogView[]>("get_logs");
@@ -107,21 +114,30 @@ export function getLogs(): Promise<LogView[]> {
 /**
  * Fetches one log from the backend.
  *
- * @param fileName Key of the log to fetch.
+ * @param fileName - Key of the log to fetch.
  * @returns The log, or null if no log has that file name.
- * @throws The backend's message if the log directory cannot be loaded.
+ * @throws {@link AppError}
+ * - `logDirMissing` if the log directory doesn't exist.
+ * - `io` if the log directory can't be loaded.
+ * - `internal` if the backend store lock is poisoned.
  */
 export function getLog(fileName: string): Promise<LogView | null> {
   return invoke<LogView | null>("get_log", { fileName });
 }
 
 /**
- * Writes new source to a log's file. The backend re-parses it and emits `LOG_CHANGED`.
+ * Writes new source to a log's file.
  *
- * @param fileName Key of the log to save.
- * @param source Full new file contents.
+ * @remarks
+ * The backend re-parses the log and emits {@link LOG_CHANGED}.
+ *
+ * @param fileName - Key of the log to save.
+ * @param source - Full new file contents.
  * @returns The re-parsed log. Invalid frontmatter still saves and comes back with `error` set.
- * @throws The backend's message if the log is unknown or the write fails.
+ * @throws {@link AppError}
+ * - `notFound` if no log has that file name.
+ * - `io` if the log directory can't be loaded or the write fails.
+ * - `internal` if the backend store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
  */
 export function saveLog(fileName: string, source: string): Promise<LogView> {
   return invoke<LogView>("save_log", { fileName, source });
@@ -130,8 +146,8 @@ export function saveLog(fileName: string, source: string): Promise<LogView> {
 /**
  * Subscribes to backend log changes.
  *
- * @param handler Called with the changed log's file name.
- * @returns A function that unsubscribes. Await it before calling.
+ * @param handler - Called with the changed log's file name.
+ * @returns A promise of the unsubscribe function. Await it before calling.
  */
 export function onLogChanged(handler: (fileName: string) => void): Promise<UnlistenFn> {
   return listen<string>(LOG_CHANGED, (event) => handler(event.payload));
