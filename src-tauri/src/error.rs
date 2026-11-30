@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde::ser::{SerializeStruct, Serializer};
 
+use crate::collection::LogError;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AppError {
     #[error("log directory not found: {}", .0.display())]
@@ -14,6 +16,9 @@ pub enum AppError {
     InvalidFileName(String),
     #[error("{0} changed on disk since it was loaded")]
     Conflict(String),
+    /// A save was rejected because the new source's metadata can't be read. Nothing was written.
+    #[error("{0}")]
+    InvalidLog(LogError),
     #[error("{0}")]
     Io(String),
     /// A bug or broken invariant in the app itself, like a poisoned lock or a failed event emit.
@@ -28,6 +33,7 @@ impl AppError {
             Self::LogDirMissing(_) => "logDirMissing",
             Self::NotFound(_) => "notFound",
             Self::InvalidFileName(_) => "invalidFileName",
+            Self::InvalidLog(_) => "invalidLog",
             Self::Conflict(_) => "conflict",
             Self::Io(_) => "io",
             Self::Internal(_) => "internal",

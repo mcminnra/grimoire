@@ -117,15 +117,16 @@ export function reloadLog(fileName: string): Promise<LogView | null> {
  * Writes new source to a log's file.
  *
  * @remarks
- * Only writes if the file on disk still matches `expected`, so an edit made elsewhere is never overwritten. The backend re-parses the log and emits {@link EVENTS} `logChanged`.
+ * Only writes a source whose metadata can be read, and only if the file on disk still matches `expected`, so an edit made elsewhere is never overwritten. Bad field values still save, they aren't errors. The backend re-parses the log and emits {@link EVENTS} `logChanged`.
  *
  * @param fileName - Key of the log to save.
  * @param source - Full new file contents.
  * @param expected - The source the editor loaded from disk.
- * @returns The re-parsed log. Invalid frontmatter still saves and comes back with `error` set.
+ * @returns The re-parsed log, always without an `error`.
  * @throws {@link AppError}
  * - `notFound` if no log has that file name.
  * - `logDirMissing` if the log directory is gone. Nothing is written.
+ * - `invalidLog` if `source` has a missing or unclosed fence, malformed YAML, or YAML that isn't a mapping. Nothing is written. `message` has the YAML error and its line.
  * - `conflict` if the file changed or was deleted on disk since `expected` was loaded. Nothing is written.
  * - `io` if the file can't be read for the check or the write fails.
  * - `internal` if the backend store lock is poisoned, the emit fails, or a store invariant breaks. A failed emit happens after the write, so the file is already saved.

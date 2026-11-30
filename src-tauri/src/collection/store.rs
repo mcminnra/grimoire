@@ -110,15 +110,16 @@ impl LogStore {
 
     /// Writes `source` to the log's file and replaces the log with the re-parsed result.
     ///
-    /// Only writes if the file on disk still matches `expected`, the source the caller last loaded, so an edit made by another program in the meantime is never overwritten. The write is atomic, see [`write_atomic`]. Invalid frontmatter still writes, and comes back with [`Log::error`] set.
+    /// Only writes a source whose metadata can be read, so the app never writes a log it couldn't read back. Bad field values still save, they aren't errors. Only writes if the file on disk still matches `expected`, the source the caller last loaded, so an edit made by another program in the meantime is never overwritten. The write is atomic, see [`write_atomic`].
     ///
     /// # Errors
     ///
     /// - [`AppError::NotFound`] if no log has that file name.
     /// - [`AppError::LogDirMissing`] if the log directory is gone. Nothing is written.
+    /// - [`AppError::InvalidLog`] if `source` has a missing or unclosed fence, malformed YAML, or YAML that isn't a mapping. Nothing is written.
     /// - [`AppError::Conflict`] if the file on disk differs from `expected` or is gone. Nothing is written.
     /// - [`AppError::Io`] if the file can't be read for the check or the write fails.
-    /// - [`AppError::Internal`] if the written file can't be keyed again, a broken invariant since the log was keyed when it loaded.
+    /// - [`AppError::Internal`] if the log's path can't be keyed again, a broken invariant since the log was keyed when it loaded.
     pub fn save(
         &mut self,
         file_name: &str,
@@ -131,6 +132,13 @@ impl LogStore {
             .get_mut(file_name)
             .ok_or_else(|| AppError::NotFound(file_name.to_owned()))?;
         let with_path = |e: io::Error| AppError::Io(format!("{}: {e}", log.path().display()));
+
+        // NOTE: the log was keyed when it loaded, so a keying failure here is a bug, not an IO problem
+        let parsed = Log::parse(log.path().to_owned(), source.clone())
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if let Some(error) = parsed.error {
+            return Err(AppError::InvalidLog(error));
+        }
 
         // NOTE: another program can still write between this check and the rename, accepted since editors ignore advisory locks
         let on_disk = match fs::read_to_string(log.path()) {
@@ -145,9 +153,7 @@ impl LogStore {
         }
 
         write_atomic(log.path(), &source).map_err(with_path)?;
-        // NOTE: the log was keyed when it loaded, so a keying failure after the write is a bug, not an IO problem
-        *log = Log::parse(log.path().to_owned(), source)
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        *log = parsed;
         Ok(log)
     }
 }
@@ -201,19 +207,36 @@ mod tests {
     }
 
     #[test]
-    fn save_with_invalid_frontmatter_still_writes() {
-        let (mut store, path) =
-            store_with("store-save-invalid", "invalid.md", "---\ntitle: Old\n---\n");
+    fn save_with_unreadable_metadata_is_rejected_and_writes_nothing() {
+        let old = "---\ntitle: Old\n---\n";
+        let (mut store, path) = store_with("store-save-invalid", "invalid.md", old);
 
-        let log = store
-            .save("invalid.md", "no fence".into(), "---\ntitle: Old\n---\n")
-            .unwrap();
-        assert!(
-            matches!(log.error, Some(LogError::Parse(_))),
-            "{:?}",
-            log.error
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), "no fence");
+        for source in [
+            "no fence",
+            "---\ntitle: Old\n",
+            "---\ntitle: [unclosed\n---\n",
+            "---\n- a\n---\n",
+        ] {
+            let error = store.save("invalid.md", source.into(), old).unwrap_err();
+            assert!(
+                matches!(error, AppError::InvalidLog(LogError::Parse(_))),
+                "{source:?}: {error:?}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), old, "{source:?}");
+            assert_eq!(store.get("invalid.md").unwrap().metadata.title, "Old");
+        }
+    }
+
+    #[test]
+    fn save_with_bad_field_values_still_writes() {
+        let old = "---\ntitle: Old\n---\n";
+        let (mut store, path) = store_with("store-save-bad-fields", "a.md", old);
+        let source = "---\ntitle: New\nlog:\n  rating: 6\n---\n";
+
+        let log = store.save("a.md", source.into(), old).unwrap();
+        assert!(log.error.is_none(), "{:?}", log.error);
+        assert_eq!(log.metadata.details.rating, None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
     }
 
     #[test]

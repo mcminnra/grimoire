@@ -12,6 +12,7 @@ mod view;
 mod watch;
 
 pub use dir::log_dir;
+pub use error::LogError;
 pub use store::{LogStore, Reload};
 pub use view::LogView;
 pub use watch::watch;

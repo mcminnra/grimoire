@@ -20,7 +20,7 @@ Reads the file from disk on open instead of trusting the store, and saves only i
     /** Source on disk when last loaded or saved, sent as `expected` on save. */
     let loaded = $state("");
     let draft = $state("");
-    /** Shown under the buttons: a parse error after save, or why the log can't be edited. */
+    /** Shown under the buttons: why a save was rejected, or why the log can't be edited. */
     let message = $state<string | null>(null);
     /** Disk changed under a dirty buffer, or a save hit a conflict. */
     let stale = $state(false);
@@ -85,22 +85,18 @@ Reads the file from disk on open instead of trusting the store, and saves only i
         }
     }
 
-    /** Saves the draft if disk still matches what was loaded. Closes on a clean save. */
+    /** Saves the draft if its metadata can be read and disk still matches what was loaded. Closes on success. */
     async function save(): Promise<void> {
         if (phase !== "ready" || saving) return;
         saving = true;
         message = null;
         const source = draft;
         try {
-            const log = await saveLog(fileName, source, loaded);
+            await saveLog(fileName, source, loaded);
             loaded = source;
-            // NOTE: bad field values aren't errors (decision 20), only unreadable frontmatter keeps the editor open
-            if (log.error) {
-                message = log.error.message;
-            } else {
-                onclose();
-            }
+            onclose();
         } catch (e) {
+            // NOTE: `invalidLog` lands in `message` with the YAML error, the draft stays so it can be fixed
             if (isAppError(e) && e.kind === "conflict") {
                 stale = true;
             } else {
