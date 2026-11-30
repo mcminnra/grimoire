@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AppError } from "$lib/error";
+import { EVENTS } from "$lib/event";
 
 // NOTE: These types mirror the serialized Rust types in `src-tauri/src/collection/` (metadata.rs, view.rs, error.rs) and the commands in `src-tauri/src/commands.rs`. Keep them in sync by hand.
 
@@ -72,19 +73,11 @@ export interface LogView {
   error: LogError | null;
 }
 
-/** Event the backend emits with a log's `fileName` as payload whenever that log changes. */
-export const LOG_CHANGED = "log-changed";
-
 /**
  * Fetches every log from the backend.
  *
- * @remarks
- * The first call loads the log directory.
- *
  * @returns All logs, including ones with errors, sorted by file name.
  * @throws {@link AppError}
- * - `logDirMissing` if the log directory doesn't exist.
- * - `io` if the log directory can't be loaded.
  * - `internal` if the backend store lock is poisoned.
  */
 export function getLogs(): Promise<LogView[]> {
@@ -97,8 +90,6 @@ export function getLogs(): Promise<LogView[]> {
  * @param fileName - Key of the log to fetch.
  * @returns The log, or null if no log has that file name.
  * @throws {@link AppError}
- * - `logDirMissing` if the log directory doesn't exist.
- * - `io` if the log directory can't be loaded.
  * - `internal` if the backend store lock is poisoned.
  */
 export function getLog(fileName: string): Promise<LogView | null> {
@@ -109,14 +100,13 @@ export function getLog(fileName: string): Promise<LogView | null> {
  * Re-reads one log from disk instead of trusting the backend's copy.
  *
  * @remarks
- * Updates the backend store and emits {@link LOG_CHANGED} if the file changed, appeared, or was deleted.
+ * Updates the backend store and emits {@link EVENTS} `logChanged` if the file changed, appeared, or was deleted.
  *
  * @param fileName - Key of the log to reload. Works for files the backend hasn't seen yet.
  * @returns The log as it is on disk now, or null if the file is gone.
  * @throws {@link AppError}
  * - `invalidFileName` if `fileName` isn't a single `.md` file name.
- * - `logDirMissing` if the log directory was missing at startup.
- * - `io` if the log directory couldn't be loaded at startup.
+ * - `logDirMissing` if the log directory is gone. The backend store is left as it was.
  * - `internal` if the backend store lock is poisoned or the emit fails.
  */
 export function reloadLog(fileName: string): Promise<LogView | null> {
@@ -127,7 +117,7 @@ export function reloadLog(fileName: string): Promise<LogView | null> {
  * Writes new source to a log's file.
  *
  * @remarks
- * Only writes if the file on disk still matches `expected`, so an edit made elsewhere is never overwritten. The backend re-parses the log and emits {@link LOG_CHANGED}.
+ * Only writes if the file on disk still matches `expected`, so an edit made elsewhere is never overwritten. The backend re-parses the log and emits {@link EVENTS} `logChanged`.
  *
  * @param fileName - Key of the log to save.
  * @param source - Full new file contents.
@@ -135,8 +125,9 @@ export function reloadLog(fileName: string): Promise<LogView | null> {
  * @returns The re-parsed log. Invalid frontmatter still saves and comes back with `error` set.
  * @throws {@link AppError}
  * - `notFound` if no log has that file name.
+ * - `logDirMissing` if the log directory is gone. Nothing is written.
  * - `conflict` if the file changed or was deleted on disk since `expected` was loaded. Nothing is written.
- * - `io` if the log directory can't be loaded or the write fails.
+ * - `io` if the file can't be read for the check or the write fails.
  * - `internal` if the backend store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
  */
 export function saveLog(fileName: string, source: string, expected: string): Promise<LogView> {
@@ -150,5 +141,5 @@ export function saveLog(fileName: string, source: string, expected: string): Pro
  * @returns A promise of the unsubscribe function. Await it before calling.
  */
 export function onLogChanged(handler: (fileName: string) => void): Promise<UnlistenFn> {
-  return listen<string>(LOG_CHANGED, (event) => handler(event.payload));
+  return listen<string>(EVENTS.logChanged, (event) => handler(event.payload));
 }

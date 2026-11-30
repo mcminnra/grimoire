@@ -10,6 +10,8 @@ use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, ne
 use tauri::AppHandle;
 
 use super::dir::is_log_file;
+use crate::error::AppError;
+use crate::event::AppEvent;
 
 /// How long a burst of events on one path has to settle before it's handled (decision 9).
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -21,7 +23,7 @@ pub struct LogWatcher {
 
 /// Starts watching `dir` and reloads every log file that changes in it.
 ///
-/// Each changed log goes through [`crate::commands::reload_and_emit`], so the store updates and the frontend gets `log-changed`. Failures while handling events are reported on stderr and never stop the watch.
+/// Each changed log goes through [`crate::commands::reload_and_emit`], so the store updates and the frontend gets [`AppEvent::LogChanged`]. Failures while handling events never stop the watch, they're reported with [`report`].
 ///
 /// # Errors
 ///
@@ -40,13 +42,17 @@ pub fn watch(app: AppHandle, dir: &Path) -> notify::Result<LogWatcher> {
             let paths = events.iter().flat_map(|event| event.paths.iter());
             for file_name in log_keys(&dirs, paths) {
                 if let Err(e) = crate::commands::reload_and_emit(&app, &file_name) {
-                    eprintln!("failed to reload {file_name}: {e}");
+                    report(&app, &e);
+                    // NOTE: every other key in the batch would fail the same way, so report the missing dir once
+                    if matches!(e, AppError::LogDirMissing(_)) {
+                        break;
+                    }
                 }
             }
         }
         Err(errors) => {
             for e in errors {
-                eprintln!("log watcher error: {e}");
+                report(&app, &AppError::Io(format!("log watcher: {e}")));
             }
         }
     };
@@ -56,6 +62,16 @@ pub fn watch(app: AppHandle, dir: &Path) -> notify::Result<LogWatcher> {
     Ok(LogWatcher {
         _debouncer: debouncer,
     })
+}
+
+/// Reports a watcher failure on stderr and to the frontend as [`AppEvent::Error`].
+///
+/// A failed emit is only printed, since there's nowhere else left to report it.
+fn report(app: &AppHandle, error: &AppError) {
+    eprintln!("log watcher: {error}");
+    if let Err(e) = (AppEvent::Error { error }).emit(app) {
+        eprintln!("failed to emit an error event: {e}");
+    }
 }
 
 /// Returns the key of every log file directly inside one of `dirs` among `paths`, each once.

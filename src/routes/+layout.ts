@@ -12,15 +12,12 @@ export const ssr = false;
  * Later changes arrive one log at a time through the `log-changed` listener in `+layout.svelte`.
  *
  * @throws `HttpError`
- * - A 500 from SvelteKit's `error` if the logs can't be loaded, which renders the error page.
+ * - A 500 from SvelteKit's `error` if the backend can't return the logs, which renders the error page. A missing log directory never gets here, the backend panics at startup instead.
  */
 export async function load() {
   try {
     await logStore.load();
   } catch (e) {
-    if (isAppError(e) && e.kind === "logDirMissing") {
-      error(500, `${e.message}. Create it and restart Grimoire.`);
-    }
     // NOTE: AppErrors are objects, so `${e}` alone would render as [object Object]
     const message = isAppError(e) ? e.message : String(e);
     error(500, `Failed to load game logs: ${message}`);

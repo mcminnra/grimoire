@@ -1,20 +1,16 @@
-//! The Tauri commands the frontend calls, and the `log-changed` event they emit.
+//! The Tauri commands the frontend calls.
 
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::collection::{LogView, Reload};
 use crate::error::AppError;
+use crate::event::AppEvent;
 use crate::state::AppState;
 
-/// Event emitted with a log's `file_name` as payload whenever that log changes in state.
-const LOG_CHANGED: &str = "log-changed";
-
-/// Returns every log, sorted by file name.
+/// Returns every log
 ///
 /// # Errors
 ///
-/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
-/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
 /// - [`AppError::Internal`] if the store lock is poisoned.
 #[tauri::command(async)]
 pub fn get_logs(state: State<'_, AppState>) -> Result<Vec<LogView>, AppError> {
@@ -25,15 +21,13 @@ pub fn get_logs(state: State<'_, AppState>) -> Result<Vec<LogView>, AppError> {
 ///
 /// # Errors
 ///
-/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
-/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
 /// - [`AppError::Internal`] if the store lock is poisoned.
 #[tauri::command(async)]
 pub fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<LogView>, AppError> {
     state.with_lock(|store| Ok(store.get(&file_name).map(LogView::from)))
 }
 
-/// Writes `source` to the log's file, re-parses it, and emits [`LOG_CHANGED`].
+/// Writes `source` to the log's file, re-parses it, and emits [`AppEvent::LogChanged`].
 ///
 /// `expected` is the source the editor loaded. The save only goes through if the file on disk still matches it.
 ///
@@ -41,8 +35,8 @@ pub fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<L
 ///
 /// - [`AppError::NotFound`] if no log has that file name.
 /// - [`AppError::Conflict`] if the file on disk changed or was deleted since `expected` was loaded. Nothing is written.
-/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
-/// - [`AppError::Io`] if the log directory couldn't be loaded at startup or the write fails.
+/// - [`AppError::LogDirMissing`] if the log directory is gone. Nothing is written.
+/// - [`AppError::Io`] if the file can't be read for the check or the write fails.
 /// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
 #[tauri::command(async)]
 pub fn save_log(
@@ -54,26 +48,28 @@ pub fn save_log(
 ) -> Result<LogView, AppError> {
     let view =
         state.with_lock(|store| Ok(LogView::from(store.save(&file_name, source, &expected)?)))?;
-    app.emit(LOG_CHANGED, &file_name)?;
+    AppEvent::LogChanged {
+        file_name: &file_name,
+    }
+    .emit(&app)?;
     Ok(view)
 }
 
-/// Re-reads one log from disk, updates the store, and emits [`LOG_CHANGED`] if it changed.
+/// Re-reads one log from disk, updates the store, and emits [`AppEvent::LogChanged`] if it changed.
 ///
 /// Returns the log as it is on disk now, or `None` if the file is gone.
 ///
 /// # Errors
 ///
 /// - [`AppError::InvalidFileName`] if `file_name` isn't a single `.md` file name.
-/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
-/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
+/// - [`AppError::LogDirMissing`] if the log directory is gone. The store is left as it was.
 /// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the store is updated.
 #[tauri::command(async)]
 pub fn reload_log(app: AppHandle, file_name: String) -> Result<Option<LogView>, AppError> {
     reload_and_emit(&app, &file_name)
 }
 
-/// Reloads one log from disk and emits [`LOG_CHANGED`] if it changed, released from the lock before the emit.
+/// Reloads one log from disk and emits [`AppEvent::LogChanged`] if it changed, released from the lock before the emit.
 ///
 /// Shared by [`reload_log`] and the file watcher so both follow the same lock-then-emit rule.
 ///
@@ -87,7 +83,7 @@ pub fn reload_and_emit(app: &AppHandle, file_name: &str) -> Result<Option<LogVie
         Ok((store.get(file_name).map(LogView::from), reload))
     })?;
     if reload != Reload::Unchanged {
-        app.emit(LOG_CHANGED, file_name)?;
+        AppEvent::LogChanged { file_name }.emit(app)?;
     }
     Ok(view)
 }

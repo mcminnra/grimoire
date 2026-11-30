@@ -2,6 +2,7 @@ mod atomic_write;
 mod collection;
 mod commands;
 mod error;
+mod event;
 mod state;
 #[cfg(test)]
 mod test_util;
@@ -12,32 +13,41 @@ use tauri::Manager;
 
 /// Builds and runs the Tauri application.
 ///
-/// Loads the log directory before the window opens. A failed load doesn't stop startup, every command returns the error instead. Once the app is set up, the log directory is watched for changes, but only if it loaded.
+/// Loads the log store before the window opens, then watches the log directory.
 ///
 /// # Panics
 ///
-/// Panics if the Tauri application fails to start.
+/// - Panics if the log directory can't be resolved or loaded, since the app never runs with a degraded store.
+/// - Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let (watch_dir, store) =
-        match log_dir().and_then(|dir| LogStore::load(&dir).map(|store| (dir, store))) {
-            Ok((dir, store)) => (Some(dir), Ok(store)),
-            Err(e) => {
-                eprintln!("failed to load game logs: {e}");
-                (None, Err(e))
-            }
-        };
+    // Load log dir
+    // TODO: We should handle this via settings eventually and have fallback for poorly created settings. For now, we hard fail on it.
+    let log_dir = match log_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            panic!("failed to log directory: {e}")
+        }
+    };
 
+    // Init log store
+    // NOTE: We want to al
+    let store = match LogStore::load(&log_dir) {
+        Ok(store) => store,
+        Err(e) => {
+            panic!("failed to load log store: {e}")
+        }
+    };
+
+    // Build tauri
     tauri::Builder::default()
         .manage(AppState::new(store))
         .setup(move |app| {
-            if let Some(dir) = watch_dir {
-                match collection::watch(app.handle().clone(), &dir) {
-                    Ok(watcher) => {
-                        app.manage(watcher);
-                    }
-                    Err(e) => eprintln!("failed to watch {}: {e}", dir.display()),
+            match collection::watch(app.handle().clone(), &log_dir) {
+                Ok(watcher) => {
+                    app.manage(watcher);
                 }
+                Err(e) => eprintln!("failed to watch {}: {e}", log_dir.display()),
             }
             Ok(())
         })

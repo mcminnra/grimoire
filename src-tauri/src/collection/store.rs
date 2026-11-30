@@ -60,6 +60,19 @@ impl LogStore {
         self.logs.get(file_name)
     }
 
+    /// Checks that the log directory still exists, so a vanished directory is rejected instead of emptying the store one log at a time.
+    ///
+    /// # Errors
+    ///
+    /// - [`AppError::LogDirMissing`] if the log directory is gone or isn't a directory.
+    fn ensure_dir(&self) -> Result<(), AppError> {
+        if self.dir.is_dir() {
+            Ok(())
+        } else {
+            Err(AppError::LogDirMissing(self.dir.clone()))
+        }
+    }
+
     /// Re-reads the log keyed by `file_name` from disk and updates the store.
     ///
     /// Works for keys the store has never seen, so a new file is inserted. A file that exists but can't be read stays in the store with an `io` error. Changed means the file's contents differ from the stored log's.
@@ -67,9 +80,11 @@ impl LogStore {
     /// # Errors
     ///
     /// - [`AppError::InvalidFileName`] if `file_name` isn't a single `.md` file name, see [`validate_key`].
+    /// - [`AppError::LogDirMissing`] if the log directory is gone. The store is left as it was.
     /// - [`AppError::Io`] if the log's path can't be keyed.
     pub fn reload(&mut self, file_name: &str) -> Result<Reload, AppError> {
         validate_key(file_name)?;
+        self.ensure_dir()?;
         let path = self.dir.join(file_name);
 
         // NOTE: `Log::load` folds read errors into `LogError::Io`, so check for a missing file first
@@ -99,6 +114,7 @@ impl LogStore {
     /// # Errors
     ///
     /// - [`AppError::NotFound`] if no log has that file name.
+    /// - [`AppError::LogDirMissing`] if the log directory is gone. Nothing is written.
     /// - [`AppError::Conflict`] if the file on disk differs from `expected` or is gone. Nothing is written.
     /// - [`AppError::Io`] if the file can't be read for the check or the write fails.
     pub fn save(
@@ -107,6 +123,7 @@ impl LogStore {
         source: String,
         expected: &str,
     ) -> Result<&Log, AppError> {
+        self.ensure_dir()?;
         let log = self
             .logs
             .get_mut(file_name)
@@ -347,5 +364,35 @@ mod tests {
             .unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn reload_with_the_dir_gone_is_rejected_and_keeps_the_store() {
+        let (mut store, path) = store_with("reload-dir-gone", "a.md", "---\ntitle: A\n---\n");
+        let dir = path.parent().unwrap().to_owned();
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(
+            store.reload("a.md").unwrap_err(),
+            AppError::LogDirMissing(dir)
+        );
+        assert_eq!(store.get("a.md").unwrap().metadata.title, "A");
+    }
+
+    #[test]
+    fn save_with_the_dir_gone_is_log_dir_missing_not_a_conflict() {
+        let (mut store, path) = store_with("save-dir-gone", "a.md", "---\ntitle: A\n---\n");
+        let dir = path.parent().unwrap().to_owned();
+        fs::remove_dir_all(&dir).unwrap();
+
+        let error = store
+            .save(
+                "a.md",
+                "---\ntitle: B\n---\n".into(),
+                "---\ntitle: A\n---\n",
+            )
+            .unwrap_err();
+        assert_eq!(error, AppError::LogDirMissing(dir.clone()));
+        assert!(!dir.exists());
     }
 }
