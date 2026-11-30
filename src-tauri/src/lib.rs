@@ -19,6 +19,7 @@ use tauri::Manager;
 ///
 /// - Panics if the log directory can't be resolved or loaded
 /// - Panics if the log store can't be loaded
+/// - Panics if the log directory can't be watched, since the store would drift from disk unnoticed.
 /// - Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -43,11 +44,14 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new(store))
         .setup(move |app| {
+            // TODO: Recover from a failed watch more gracefully. For now the store would drift from disk unnoticed, so we hard fail on it.
             match collection::watch(app.handle().clone(), &log_dir) {
                 Ok(watcher) => {
                     app.manage(watcher);
                 }
-                Err(e) => eprintln!("failed to watch {}: {e}", log_dir.display()),
+                Err(e) => {
+                    panic!("failed to watch {}: {e}", log_dir.display())
+                }
             }
             Ok(())
         })
