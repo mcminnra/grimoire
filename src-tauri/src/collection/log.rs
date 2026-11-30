@@ -1,16 +1,13 @@
+//! One game log file: reading it, keying it by file name, and falling back when its frontmatter can't be read.
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use jiff::civil::Date;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use super::error::LogError;
-
-const DELIMITER: &str = "---";
+use super::frontmatter::{parse_metadata, split_frontmatter};
+use super::metadata::LogMetadata;
 
 #[derive(Debug, Clone)]
 pub struct Log {
@@ -140,239 +137,10 @@ fn stem(file_name: &str) -> &str {
         .unwrap_or(file_name)
 }
 
-/// Splits `source` on the leading `---` frontmatter fences into owned `(frontmatter, body)`.
-///
-/// The first line must be `---`. The frontmatter runs until the next line that is exactly `---`. Everything after that line is the body.
-///
-/// # Errors
-///
-/// - [`LogError::Parse`] if the opening fence is missing.
-/// - [`LogError::Parse`] if the closing fence is missing.
-fn split_frontmatter(source: &str) -> Result<(String, String), LogError> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut lines = source.split_inclusive('\n');
-
-    let opening = lines.next().unwrap_or_default();
-    if opening.trim_end() != DELIMITER {
-        return Err(LogError::Parse(
-            "missing frontmatter, file must start with `---`".into(),
-        ));
-    }
-
-    let mut frontmatter = String::new();
-    for line in lines.by_ref() {
-        if line.trim_end() == DELIMITER {
-            let body = lines.collect::<String>().trim_start().to_string();
-            return Ok((frontmatter, body));
-        }
-        frontmatter.push_str(line);
-    }
-
-    Err(LogError::Parse(
-        "frontmatter is never closed with `---`".into(),
-    ))
-}
-
-/// Deserializes frontmatter YAML into [`LogMetadata`], keeping whatever fields it can.
-///
-/// A fully valid frontmatter is parsed directly. Otherwise every known field that reads cleanly is kept and the rest are left empty, see [`read_greedy`]. A missing or unreadable `title` falls back to `fallback_title`.
-///
-/// # Errors
-///
-/// - [`LogError::Parse`] if the frontmatter is malformed YAML or isn't a mapping.
-fn parse_metadata(frontmatter: &str, fallback_title: &str) -> Result<LogMetadata, LogError> {
-    // NOTE: re-adding the `---` fence keeps YAML error line numbers equal to file line numbers
-    let yaml = format!("---\n{frontmatter}");
-    if let Ok(metadata) = serde_saphyr::from_str::<LogMetadata>(&yaml) {
-        return Ok(metadata);
-    }
-
-    // NOTE: the typed parse fails on both bad syntax and bad fields, an untyped parse tells them apart
-    let value = serde_saphyr::from_str::<Option<Value>>(&yaml)
-        .map_err(|e| LogError::Parse(e.to_string()))?
-        .unwrap_or(Value::Null);
-    if !(value.is_object() || value.is_null()) {
-        return Err(LogError::Parse("frontmatter must be a mapping".into()));
-    }
-    Ok(read_greedy(&value, fallback_title))
-}
-
-/// Reads every known field of `frontmatter` that fits its type, leaving the rest empty.
-///
-/// Used only when the typed parse failed, so valid logs keep exact YAML typing. String fields here accept numbers and booleans by their JSON spelling, so `title: 1.50` reads as `1.5`.
-fn read_greedy(frontmatter: &Value, fallback_title: &str) -> LogMetadata {
-    let log = frontmatter.get("log");
-    let ids = frontmatter.get("provider_ids");
-    LogMetadata {
-        title: frontmatter
-            .get("title")
-            .and_then(scalar_string)
-            .unwrap_or_else(|| fallback_title.to_owned()),
-        tags: frontmatter
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|tags| tags.iter().filter_map(scalar_string).collect()),
-        details: LogDetails {
-            status: field(log, "status"),
-            rating: field(log, "rating"),
-            played_platform: log
-                .and_then(|log| log.get("played_platform"))
-                .and_then(scalar_string),
-            started: field(log, "started"),
-            finished: field(log, "finished"),
-            achievement_percent: field(log, "achievement_percent"),
-            hours_played: field(log, "hours_played"),
-            revisit: field(log, "revisit"),
-        },
-        provider_ids: ProviderIds {
-            steam: field(ids, "steam"),
-            igdb: field(ids, "igdb"),
-        },
-    }
-}
-
-/// Returns `parent[key]` as `T`, or `None` if either is missing or the value doesn't fit `T`.
-fn field<T: DeserializeOwned>(parent: Option<&Value>, key: &str) -> Option<T> {
-    serde_json::from_value(parent?.get(key)?.clone()).ok()
-}
-
-/// Returns a scalar as a string, or `None` for null, lists, and mappings.
-fn scalar_string(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
-}
-
-// ============================================================================
-// Log metdata and field validation logic
-// ============================================================================
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase"))]
-pub struct LogMetadata {
-    pub title: String,
-    pub tags: Option<Vec<String>>,
-    #[serde(default, rename(deserialize = "log"))]
-    pub details: LogDetails,
-    #[serde(default)]
-    pub provider_ids: ProviderIds,
-}
-
-impl LogMetadata {
-    /// Builds metadata with only a title, used when the frontmatter couldn't be parsed.
-    fn untitled(title: &str) -> Self {
-        Self {
-            title: title.to_owned(),
-            tags: None,
-            details: LogDetails::default(),
-            provider_ids: ProviderIds::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase"))]
-pub struct LogDetails {
-    pub status: Option<Status>,
-    pub rating: Option<Rating>,
-    pub played_platform: Option<String>,
-    pub started: Option<Date>,
-    pub finished: Option<Date>,
-    pub achievement_percent: Option<f64>,
-    pub hours_played: Option<f64>,
-    pub revisit: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    Backlog,
-    Playing,
-    Played,
-    Abandoned,
-    Completed,
-    #[serde(rename = "completed+")]
-    CompletedPlus,
-    Mastered,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub struct Rating(u8);
-
-/// A rating outside 1 to 5.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("rating must be 1 to 5, found {0}")]
-pub struct InvalidRating(u8);
-
-impl Rating {
-    pub const MIN: u8 = 1;
-    pub const MAX: u8 = 5;
-
-    /// Returns the rating as a plain number.
-    pub fn get(self) -> u8 {
-        self.0
-    }
-}
-
-impl TryFrom<u8> for Rating {
-    type Error = InvalidRating;
-
-    /// Accepts only `Rating::MIN..=Rating::MAX`.
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        if (Self::MIN..=Self::MAX).contains(&value) {
-            Ok(Self(value))
-        } else {
-            Err(InvalidRating(value))
-        }
-    }
-}
-
-impl From<Rating> for u8 {
-    fn from(rating: Rating) -> Self {
-        rating.0
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase"))]
-pub struct ProviderIds {
-    pub steam: Option<u64>,
-    pub igdb: Option<u64>,
-}
-
-// ============================================================================
-// Log view for frontend
-// ============================================================================
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LogView {
-    pub file_name: String,
-    pub source: Option<String>,
-    pub metadata: LogMetadata,
-    pub body: String,
-    pub error: Option<LogError>,
-}
-
-impl From<&Log> for LogView {
-    fn from(log: &Log) -> Self {
-        Self {
-            file_name: log.file_name.clone(),
-            source: log.source.clone(),
-            metadata: log.metadata.clone(),
-            body: log.body.clone(),
-            error: log.error.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::collection::metadata::{Rating, Status};
 
     /// Parses `frontmatter` between fences with a `body` line after, as `logs/test.md`.
     fn parse(frontmatter: &str) -> Log {
@@ -612,35 +380,5 @@ provider_ids:
         for fm in ["title: [unclosed\n", "title: Foo\n  bad: indent\n", "- a\n"] {
             println!("---- {fm:?}\n{:?}\n", parse(fm).error);
         }
-    }
-
-    #[test]
-    fn splits_frontmatter_and_body() {
-        let (frontmatter, body) =
-            split_frontmatter("---\ntitle: Foo\n---\n\nReview text\n").unwrap();
-        assert_eq!(frontmatter, "title: Foo\n");
-        assert_eq!(body, "Review text\n");
-    }
-
-    #[test]
-    fn handles_crlf() {
-        let (frontmatter, body) = split_frontmatter("---\r\ntitle: Foo\r\n---\r\nBody").unwrap();
-        assert_eq!(frontmatter, "title: Foo\r\n");
-        assert_eq!(body, "Body");
-    }
-
-    #[test]
-    fn rejects_missing_opening_fence() {
-        let error = split_frontmatter("title: Foo\n---\n").unwrap_err();
-        assert!(
-            is_parse_error(Some(&error), "missing frontmatter"),
-            "{error:?}"
-        );
-    }
-
-    #[test]
-    fn rejects_unclosed_frontmatter() {
-        let error = split_frontmatter("---\ntitle: Foo\n").unwrap_err();
-        assert!(is_parse_error(Some(&error), "never closed"), "{error:?}");
     }
 }

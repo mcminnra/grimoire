@@ -9,7 +9,7 @@ use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use tauri::AppHandle;
 
-use crate::parse::parse::is_log_file;
+use super::dir::is_log_file;
 
 /// How long a burst of events on one path has to settle before it's handled (decision 9).
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -21,7 +21,7 @@ pub struct LogWatcher {
 
 /// Starts watching `dir` and reloads every log file that changes in it.
 ///
-/// Each changed log goes through [`crate::reload_and_emit`], so the store updates and the frontend gets `log-changed`. Failures while handling events are reported on stderr and never stop the watch.
+/// Each changed log goes through [`crate::commands::reload_and_emit`], so the store updates and the frontend gets `log-changed`. Failures while handling events are reported on stderr and never stop the watch.
 ///
 /// # Errors
 ///
@@ -39,7 +39,7 @@ pub fn watch(app: AppHandle, dir: &Path) -> notify::Result<LogWatcher> {
         Ok(events) => {
             let paths = events.iter().flat_map(|event| event.paths.iter());
             for file_name in log_keys(&dirs, paths) {
-                if let Err(e) = crate::reload_and_emit(&app, &file_name) {
+                if let Err(e) = crate::commands::reload_and_emit(&app, &file_name) {
                     eprintln!("failed to reload {file_name}: {e}");
                 }
             }

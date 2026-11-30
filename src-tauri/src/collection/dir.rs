@@ -1,3 +1,5 @@
+//! Where the log directory is, which files in it are logs, and which keys are safe to resolve inside it.
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -78,6 +80,23 @@ pub fn load_logs(dir: &Path) -> Result<Vec<Log>, AppError> {
         .into_iter()
         .map(Log::load)
         .collect::<io::Result<_>>()?)
+}
+
+/// Checks that `file_name` is safe to join onto the log directory.
+///
+/// A key must be one path component, so `..`, `a/b.md`, `/a.md` and an empty key are rejected while `a..b.md` is fine. `\` is rejected too since it's a separator on Windows.
+///
+/// # Errors
+///
+/// - [`AppError::InvalidFileName`] if `file_name` isn't a single component, contains `\`, or isn't a `.md` file.
+pub fn validate_key(file_name: &str) -> Result<(), AppError> {
+    let path = Path::new(file_name);
+    let single = path.file_name() == Some(OsStr::new(file_name)) && !file_name.contains('\\');
+    if single && is_log_file(path) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidFileName(file_name.to_owned()))
+    }
 }
 
 #[cfg(test)]

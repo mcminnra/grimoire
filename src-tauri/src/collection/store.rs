@@ -1,12 +1,14 @@
+//! The in-memory set of logs, kept in step with the log directory.
+
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
+use super::dir::{load_logs, validate_key};
+use super::log::Log;
+use crate::atomic_write::write_atomic;
 use crate::error::AppError;
-use crate::parse::log::Log;
-use crate::parse::parse::{is_log_file, load_logs};
 
 /// Every log in the log directory, keyed by file name.
 ///
@@ -129,58 +131,6 @@ impl LogStore {
     }
 }
 
-/// Writes `contents` to `path` through a temp file in the same directory, so readers see the old file or the new one, never half of one.
-///
-/// The temp file is `.<name>.tmp`, which [`is_log_file`] rejects, so the loader and watcher skip it. It's synced to disk, given the original's permissions, then renamed over the original. On failure the temp file is removed and the original is untouched.
-///
-/// Renaming gives the file a new inode, so hard links break and extended attributes like Finder tags aren't carried over.
-///
-/// # Errors
-///
-/// - Propagates any [`io::Error`] from creating, writing, syncing, or renaming the temp file.
-fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let tmp = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
-
-    let result = (|| {
-        let mut file = File::create(&tmp)?;
-        file.write_all(contents.as_bytes())?;
-        // NOTE: `sync_all` uses `F_FULLFSYNC` on macOS, so the bytes reach the disk before the rename
-        file.sync_all()?;
-        if let Ok(meta) = fs::metadata(path) {
-            fs::set_permissions(&tmp, meta.permissions())?;
-        }
-        fs::rename(&tmp, path)
-    })();
-
-    if result.is_err()
-        && let Err(e) = fs::remove_file(&tmp)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        eprintln!("failed to remove temp file {}: {e}", tmp.display());
-    }
-    result
-}
-
-/// Checks that `file_name` is safe to join onto the log directory.
-///
-/// A key must be one path component, so `..`, `a/b.md`, `/a.md` and an empty key are rejected while `a..b.md` is fine. `\` is rejected too since it's a separator on Windows.
-///
-/// # Errors
-///
-/// - [`AppError::InvalidFileName`] if `file_name` isn't a single component, contains `\`, or isn't a `.md` file.
-fn validate_key(file_name: &str) -> Result<(), AppError> {
-    let path = Path::new(file_name);
-    let single = path.file_name() == Some(OsStr::new(file_name)) && !file_name.contains('\\');
-    if single && is_log_file(path) {
-        Ok(())
-    } else {
-        Err(AppError::InvalidFileName(file_name.to_owned()))
-    }
-}
-
 #[cfg(test)]
 impl LogStore {
     /// Builds a store from logs already in memory, for tests in other modules.
@@ -192,7 +142,7 @@ impl LogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::error::LogError;
+    use crate::collection::error::LogError;
     use crate::test_util::fresh_dir;
 
     /// A store loaded from a fresh dir named after `test`, holding one log written to disk.
@@ -397,30 +347,5 @@ mod tests {
             .unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-    }
-
-    #[test]
-    fn write_atomic_replaces_a_leftover_temp_file() {
-        let dir = fresh_dir("write-atomic-leftover");
-        let path = dir.join("a.md");
-        fs::write(&path, "old").unwrap();
-        fs::write(dir.join(".a.md.tmp"), "stale leftover from a crash").unwrap();
-
-        write_atomic(&path, "new").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
-        assert!(!dir.join(".a.md.tmp").exists());
-    }
-
-    #[test]
-    fn write_atomic_failure_leaves_the_original_and_no_temp_file() {
-        let dir = fresh_dir("write-atomic-fail");
-        // NOTE: renaming a file over a non-empty directory fails on every platform
-        let path = dir.join("a.md");
-        fs::create_dir(&path).unwrap();
-        fs::write(path.join("keep"), "").unwrap();
-
-        assert!(write_atomic(&path, "new").is_err());
-        assert!(path.join("keep").exists());
-        assert!(!dir.join(".a.md.tmp").exists());
     }
 }

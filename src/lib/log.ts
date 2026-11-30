@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AppError } from "$lib/error";
 
-// NOTE: These types mirror the serialized Rust types in `src-tauri/src/parse/` (log.rs, error.rs) and the commands in `src-tauri/src/lib.rs`. Keep them in sync by hand.
+// NOTE: These types mirror the serialized Rust types in `src-tauri/src/collection/` (metadata.rs, view.rs, error.rs) and the commands in `src-tauri/src/commands.rs`. Keep them in sync by hand.
 
 /** Every status the backend accepts, in display order. */
 export const STATUSES = [

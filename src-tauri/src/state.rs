@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
+use crate::collection::LogStore;
 use crate::error::AppError;
-use crate::store::LogStore;
 
 /// The store, or the error from loading it at startup.
 ///
