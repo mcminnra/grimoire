@@ -46,9 +46,12 @@ fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<LogVi
 
 /// Writes `source` to the log's file, re-parses it, and emits [`LOG_CHANGED`].
 ///
+/// `expected` is the source the editor loaded. The save only goes through if the file on disk still matches it.
+///
 /// # Errors
 ///
 /// - [`AppError::NotFound`] if no log has that file name.
+/// - [`AppError::Conflict`] if the file on disk changed or was deleted since `expected` was loaded. Nothing is written.
 /// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
 /// - [`AppError::Io`] if the log directory couldn't be loaded at startup or the write fails.
 /// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
@@ -58,8 +61,10 @@ fn save_log(
     state: State<'_, AppState>,
     file_name: String,
     source: String,
+    expected: String,
 ) -> Result<LogView, AppError> {
-    let view = state.with_lock(|store| Ok(LogView::from(store.save(&file_name, source)?)))?;
+    let view =
+        state.with_lock(|store| Ok(LogView::from(store.save(&file_name, source, &expected)?)))?;
     app.emit(LOG_CHANGED, &file_name)?;
     Ok(view)
 }

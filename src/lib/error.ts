@@ -5,6 +5,7 @@ export type AppErrorKind =
   | "logDirMissing"
   | "notFound"
   | "invalidFileName"
+  | "conflict"
   | "io"
   | "internal";
 

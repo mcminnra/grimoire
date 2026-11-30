@@ -1,5 +1,6 @@
 <script lang="ts">
     import LogDetail from "$lib/components/LogDetail.svelte";
+    import LogEdit from "$lib/components/LogEdit.svelte";
     import {
         RATING_CLASSES,
         STATUS_CLASSES,
@@ -39,6 +40,8 @@
 
     let selectedFileName = $state<string | null>(null);
     let showFailed = $state(false);
+    /** Whether the selected log is open in the editor. Changing the selection closes it and drops any draft (decision 11). */
+    let editing = $state(false);
     const selected = $derived(
         games.find((log) => log.fileName === selectedFileName),
     );
@@ -72,7 +75,10 @@
             {#if failed.length}
                 <button
                     type="button"
-                    onclick={() => (showFailed = true)}
+                    onclick={() => {
+                        showFailed = true;
+                        editing = false;
+                    }}
                     class={css({
                         color: "ember.400",
                         cursor: "pointer",
@@ -170,6 +176,7 @@
                         onclick={() => {
                             selectedFileName = log.fileName;
                             showFailed = false;
+                            editing = false;
                         }}
                         aria-current={log.fileName === selectedFileName
                             ? "true"
@@ -259,8 +266,13 @@
                         })}>{log.error?.message}</pre>
                 </section>
             {/each}
+        {:else if editing && selectedFileName}
+            <!-- NOTE: keyed by file name so switching logs remounts the editor and re-reads disk -->
+            {#key selectedFileName}
+                <LogEdit fileName={selectedFileName} onclose={() => (editing = false)} />
+            {/key}
         {:else if selected}
-            <LogDetail log={selected} />
+            <LogDetail log={selected} onedit={() => (editing = true)} />
         {:else if logStore.logs.length === 0}
             <!-- NOTE: clears by itself once the file watcher emits `log-changed` for a new file -->
             <p class={css({ color: "bone.300" })}>

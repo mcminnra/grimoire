@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
@@ -91,25 +92,76 @@ impl LogStore {
 
     /// Writes `source` to the log's file and replaces the log with the re-parsed result.
     ///
-    /// Invalid frontmatter still writes, and comes back with [`Log::error`] set.
+    /// Only writes if the file on disk still matches `expected`, the source the caller last loaded, so an edit made by another program in the meantime is never overwritten. The write is atomic, see [`write_atomic`]. Invalid frontmatter still writes, and comes back with [`Log::error`] set.
     ///
     /// # Errors
     ///
     /// - [`AppError::NotFound`] if no log has that file name.
-    /// - [`AppError::Io`] if the write fails.
-    pub fn save(&mut self, file_name: &str, source: String) -> Result<&Log, AppError> {
+    /// - [`AppError::Conflict`] if the file on disk differs from `expected` or is gone. Nothing is written.
+    /// - [`AppError::Io`] if the file can't be read for the check or the write fails.
+    pub fn save(
+        &mut self,
+        file_name: &str,
+        source: String,
+        expected: &str,
+    ) -> Result<&Log, AppError> {
         let log = self
             .logs
             .get_mut(file_name)
             .ok_or_else(|| AppError::NotFound(file_name.to_owned()))?;
+        let with_path = |e: io::Error| AppError::Io(format!("{}: {e}", log.path().display()));
 
-        // TODO(agent): write to a temp file and rename so a crash mid-write can't truncate the log
-        fs::write(log.path(), &source)
-            .map_err(|e| AppError::Io(format!("{}: {e}", log.path().display())))?;
+        // NOTE: another program can still write between this check and the rename, accepted since editors ignore advisory locks
+        let on_disk = match fs::read_to_string(log.path()) {
+            Ok(on_disk) => on_disk,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(AppError::Conflict(file_name.to_owned()));
+            }
+            Err(e) => return Err(with_path(e)),
+        };
+        if on_disk != expected {
+            return Err(AppError::Conflict(file_name.to_owned()));
+        }
 
+        write_atomic(log.path(), &source).map_err(with_path)?;
         *log = Log::parse(log.path().to_owned(), source)?;
         Ok(log)
     }
+}
+
+/// Writes `contents` to `path` through a temp file in the same directory, so readers see the old file or the new one, never half of one.
+///
+/// The temp file is `.<name>.tmp`, which [`is_log_file`] rejects, so the loader and watcher skip it. It's synced to disk, given the original's permissions, then renamed over the original. On failure the temp file is removed and the original is untouched.
+///
+/// Renaming gives the file a new inode, so hard links break and extended attributes like Finder tags aren't carried over.
+///
+/// # Errors
+///
+/// - Propagates any [`io::Error`] from creating, writing, syncing, or renaming the temp file.
+fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let tmp = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
+
+    let result = (|| {
+        let mut file = File::create(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        // NOTE: `sync_all` uses `F_FULLFSYNC` on macOS, so the bytes reach the disk before the rename
+        file.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        fs::rename(&tmp, path)
+    })();
+
+    if result.is_err()
+        && let Err(e) = fs::remove_file(&tmp)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("failed to remove temp file {}: {e}", tmp.display());
+    }
+    result
 }
 
 /// Checks that `file_name` is safe to join onto the log directory.
@@ -169,7 +221,9 @@ mod tests {
         let (mut store, path) = store_with("store-save", "save.md", "---\ntitle: Old\n---\n");
         let source = "---\ntitle: New\n---\nbody";
 
-        let log = store.save("save.md", source.into()).unwrap();
+        let log = store
+            .save("save.md", source.into(), "---\ntitle: Old\n---\n")
+            .unwrap();
         assert_eq!(log.metadata.title, "New");
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(store.get("save.md").unwrap().body, "body");
@@ -180,7 +234,9 @@ mod tests {
         let (mut store, path) =
             store_with("store-save-invalid", "invalid.md", "---\ntitle: Old\n---\n");
 
-        let log = store.save("invalid.md", "no fence".into()).unwrap();
+        let log = store
+            .save("invalid.md", "no fence".into(), "---\ntitle: Old\n---\n")
+            .unwrap();
         assert!(
             matches!(log.error, Some(LogError::Parse(_))),
             "{:?}",
@@ -192,7 +248,7 @@ mod tests {
     #[test]
     fn save_unknown_file_name_is_not_found() {
         let (mut store, _) = store_with("store-save-unknown", "known.md", "---\ntitle: Foo\n---\n");
-        let error = store.save("unknown.md", String::new()).unwrap_err();
+        let error = store.save("unknown.md", String::new(), "").unwrap_err();
         assert_eq!(error, AppError::NotFound("unknown.md".into()));
     }
 
@@ -269,5 +325,102 @@ mod tests {
                 "{key:?}"
             );
         }
+    }
+
+    #[test]
+    fn save_with_a_stale_expected_is_a_conflict_and_writes_nothing() {
+        let (mut store, path) = store_with("save-conflict", "a.md", "---\ntitle: A\n---\n");
+        fs::write(&path, "---\ntitle: Edited elsewhere\n---\n").unwrap();
+
+        let error = store
+            .save(
+                "a.md",
+                "---\ntitle: Mine\n---\n".into(),
+                "---\ntitle: A\n---\n",
+            )
+            .unwrap_err();
+        assert_eq!(error, AppError::Conflict("a.md".into()));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "---\ntitle: Edited elsewhere\n---\n"
+        );
+    }
+
+    #[test]
+    fn save_of_a_deleted_file_is_a_conflict_and_does_not_recreate_it() {
+        let (mut store, path) = store_with("save-deleted", "a.md", "---\ntitle: A\n---\n");
+        fs::remove_file(&path).unwrap();
+
+        let error = store
+            .save(
+                "a.md",
+                "---\ntitle: Mine\n---\n".into(),
+                "---\ntitle: A\n---\n",
+            )
+            .unwrap_err();
+        assert_eq!(error, AppError::Conflict("a.md".into()));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn save_leaves_no_temp_file_behind() {
+        let (mut store, path) = store_with("save-no-tmp", "a.md", "---\ntitle: A\n---\n");
+        store
+            .save(
+                "a.md",
+                "---\ntitle: B\n---\n".into(),
+                "---\ntitle: A\n---\n",
+            )
+            .unwrap();
+
+        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["a.md"]);
+    }
+
+    // NOTE: unix only since it checks the permission mode bits
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_the_original_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let (mut store, path) = store_with("save-perms", "a.md", "---\ntitle: A\n---\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        store
+            .save(
+                "a.md",
+                "---\ntitle: B\n---\n".into(),
+                "---\ntitle: A\n---\n",
+            )
+            .unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn write_atomic_replaces_a_leftover_temp_file() {
+        let dir = fresh_dir("write-atomic-leftover");
+        let path = dir.join("a.md");
+        fs::write(&path, "old").unwrap();
+        fs::write(dir.join(".a.md.tmp"), "stale leftover from a crash").unwrap();
+
+        write_atomic(&path, "new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert!(!dir.join(".a.md.tmp").exists());
+    }
+
+    #[test]
+    fn write_atomic_failure_leaves_the_original_and_no_temp_file() {
+        let dir = fresh_dir("write-atomic-fail");
+        // NOTE: renaming a file over a non-empty directory fails on every platform
+        let path = dir.join("a.md");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("keep"), "").unwrap();
+
+        assert!(write_atomic(&path, "new").is_err());
+        assert!(path.join("keep").exists());
+        assert!(!dir.join(".a.md.tmp").exists());
     }
 }

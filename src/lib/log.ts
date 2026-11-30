@@ -127,18 +127,20 @@ export function reloadLog(fileName: string): Promise<LogView | null> {
  * Writes new source to a log's file.
  *
  * @remarks
- * The backend re-parses the log and emits {@link LOG_CHANGED}.
+ * Only writes if the file on disk still matches `expected`, so an edit made elsewhere is never overwritten. The backend re-parses the log and emits {@link LOG_CHANGED}.
  *
  * @param fileName - Key of the log to save.
  * @param source - Full new file contents.
+ * @param expected - The source the editor loaded from disk.
  * @returns The re-parsed log. Invalid frontmatter still saves and comes back with `error` set.
  * @throws {@link AppError}
  * - `notFound` if no log has that file name.
+ * - `conflict` if the file changed or was deleted on disk since `expected` was loaded. Nothing is written.
  * - `io` if the log directory can't be loaded or the write fails.
  * - `internal` if the backend store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
  */
-export function saveLog(fileName: string, source: string): Promise<LogView> {
-  return invoke<LogView>("save_log", { fileName, source });
+export function saveLog(fileName: string, source: string, expected: string): Promise<LogView> {
+  return invoke<LogView>("save_log", { fileName, source, expected });
 }
 
 /**
