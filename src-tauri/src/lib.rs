@@ -31,7 +31,6 @@ pub fn run() {
     };
 
     // Init log store
-    // NOTE: We want to al
     let store = match LogStore::load(&log_dir) {
         Ok(store) => store,
         Err(e) => {
