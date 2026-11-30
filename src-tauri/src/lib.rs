@@ -13,7 +13,7 @@ use error::AppError;
 use parse::log::LogView;
 use parse::parse::log_dir;
 use state::AppState;
-use store::LogStore;
+use store::{LogStore, Reload};
 use tauri::{AppHandle, Emitter, State};
 
 /// Event emitted with a log's `file_name` as payload whenever that log changes in state.
@@ -63,6 +63,32 @@ fn save_log(
     Ok(view)
 }
 
+/// Re-reads one log from disk, updates the store, and emits [`LOG_CHANGED`] if it changed.
+///
+/// Returns the log as it is on disk now, or `None` if the file is gone.
+///
+/// # Errors
+///
+/// - [`AppError::InvalidFileName`] if `file_name` isn't a single `.md` file name.
+/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
+/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
+/// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the store is updated.
+#[tauri::command(async)]
+fn reload_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_name: String,
+) -> Result<Option<LogView>, AppError> {
+    let (view, reload) = state.with_lock(|store| {
+        let reload = store.reload(&file_name)?;
+        Ok((store.get(&file_name).map(LogView::from), reload))
+    })?;
+    if reload != Reload::Unchanged {
+        app.emit(LOG_CHANGED, &file_name)?;
+    }
+    Ok(view)
+}
+
 /// Builds and runs the Tauri application.
 ///
 /// Loads the log directory before the window opens. A failed load doesn't stop startup, every command returns the error instead.
@@ -79,7 +105,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AppState::new(store))
-        .invoke_handler(tauri::generate_handler![get_logs, get_log, save_log])
+        .invoke_handler(tauri::generate_handler![
+            get_logs, get_log, reload_log, save_log
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

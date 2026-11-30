@@ -41,10 +41,11 @@ impl AppState {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     #[test]
     fn with_lock_runs_on_a_loaded_store() {
-        let state = AppState::new(Ok(LogStore::from_logs(BTreeMap::new())));
+        let state = AppState::new(Ok(LogStore::from_logs(PathBuf::new(), BTreeMap::new())));
         let count = state.with_lock(|store| Ok(store.logs().len())).unwrap();
         assert_eq!(count, 0);
     }

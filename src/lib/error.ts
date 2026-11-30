@@ -1,7 +1,12 @@
 // NOTE: These types mirror the serialized Rust `AppError` in `src-tauri/src/error.rs`. Keep them in sync by hand.
 
 /** What went wrong. Mirrors `AppError::kind()`. */
-export type AppErrorKind = "logDirMissing" | "notFound" | "io" | "internal";
+export type AppErrorKind =
+  | "logDirMissing"
+  | "notFound"
+  | "invalidFileName"
+  | "io"
+  | "internal";
 
 /** App-wide error. Mirrors `AppError`. Every backend command rejects with this shape. */
 export interface AppError {

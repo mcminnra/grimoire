@@ -106,6 +106,24 @@ export function getLog(fileName: string): Promise<LogView | null> {
 }
 
 /**
+ * Re-reads one log from disk instead of trusting the backend's copy.
+ *
+ * @remarks
+ * Updates the backend store and emits {@link LOG_CHANGED} if the file changed, appeared, or was deleted.
+ *
+ * @param fileName - Key of the log to reload. Works for files the backend hasn't seen yet.
+ * @returns The log as it is on disk now, or null if the file is gone.
+ * @throws {@link AppError}
+ * - `invalidFileName` if `fileName` isn't a single `.md` file name.
+ * - `logDirMissing` if the log directory was missing at startup.
+ * - `io` if the log directory couldn't be loaded at startup.
+ * - `internal` if the backend store lock is poisoned or the emit fails.
+ */
+export function reloadLog(fileName: string): Promise<LogView | null> {
+  return invoke<LogView | null>("reload_log", { fileName });
+}
+
+/**
  * Writes new source to a log's file.
  *
  * @remarks

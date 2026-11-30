@@ -10,6 +10,8 @@ pub enum AppError {
     LogDirMissing(PathBuf),
     #[error("no log named {0}")]
     NotFound(String),
+    #[error("invalid log file name: {0:?}")]
+    InvalidFileName(String),
     #[error("{0}")]
     Io(String),
     /// A bug or broken invariant in the app itself, like a poisoned lock or a failed event emit.
@@ -23,6 +25,7 @@ impl AppError {
         match self {
             Self::LogDirMissing(_) => "logDirMissing",
             Self::NotFound(_) => "notFound",
+            Self::InvalidFileName(_) => "invalidFileName",
             Self::Io(_) => "io",
             Self::Internal(_) => "internal",
         }
