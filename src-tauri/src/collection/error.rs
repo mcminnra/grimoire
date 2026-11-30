@@ -1,27 +1,23 @@
 use serde::Serialize;
 use serde::ser::{SerializeStruct, Serializer};
 
-/// Why a log failed to load.
+/// Why a log didn't load cleanly.
+///
+/// A log with an error still loads, titled after its file stem.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LogError {
     #[error("could not read file: {0}")]
     Io(String),
-    #[error("missing frontmatter, file must start with `---`")]
-    MissingFrontmatter,
-    #[error("frontmatter is never closed with `---`")]
-    UnclosedFrontmatter,
-    /// Frontmatter isn't valid YAML, doesn't match the [`LogMetadata`](super::log::LogMetadata) shape, or fails a value check.
+    /// Anything that prevents reading the metadata: a missing or unclosed fence, malformed YAML, or YAML that isn't a mapping.
     #[error("{0}")]
     Parse(String),
 }
 
 impl LogError {
-    /// Stable camelCase name of the variant for the frontend.
+    /// Returns the stable camelCase name of the variant for the frontend.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Io(_) => "io",
-            Self::MissingFrontmatter => "missingFrontmatter",
-            Self::UnclosedFrontmatter => "unclosedFrontmatter",
             Self::Parse(_) => "parse",
         }
     }
@@ -33,5 +29,18 @@ impl Serialize for LogError {
         state.serialize_field("kind", self.kind())?;
         state.serialize_field("message", &self.to_string())?;
         state.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serializes_as_kind_and_message() {
+        assert_eq!(
+            serde_json::to_value(LogError::Parse("bad yaml".into())).unwrap(),
+            serde_json::json!({ "kind": "parse", "message": "bad yaml" })
+        );
     }
 }

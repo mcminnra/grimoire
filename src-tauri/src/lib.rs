@@ -1,57 +1,66 @@
-mod parse {
-    pub mod error;
-    pub mod log;
-    pub mod parse;
-}
-mod store;
+mod atomic_write;
+mod collection;
+mod commands;
+mod error;
+mod event;
+mod state;
+#[cfg(test)]
+mod test_util;
 
-use parse::log::LogView;
-use store::AppState;
-use tauri::{AppHandle, Emitter, State};
-
-/// Event emitted with a log's `file_name` as payload whenever that log changes in state.
-const LOG_CHANGED: &str = "log-changed";
-
-/// Every log, sorted by file name. The first call loads the log directory.
-#[tauri::command(async)]
-fn get_logs(state: State<'_, AppState>) -> Result<Vec<LogView>, String> {
-    let mut store = store::lock(&state).map_err(|e| e.to_string())?;
-    let logs = store.logs().map_err(|e| e.to_string())?;
-    Ok(logs.values().map(LogView::from).collect())
-}
-
-/// The log keyed by `file_name`, or `None` if there isn't one.
-#[tauri::command(async)]
-fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<LogView>, String> {
-    let mut store = store::lock(&state).map_err(|e| e.to_string())?;
-    let log = store.get(&file_name).map_err(|e| e.to_string())?;
-    Ok(log.map(LogView::from))
-}
-
-/// Writes `source` to the log's file, re-parses it, and emits [`LOG_CHANGED`].
-#[tauri::command(async)]
-fn save_log(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    file_name: String,
-    source: String,
-) -> Result<LogView, String> {
-    let view = {
-        let mut store = store::lock(&state).map_err(|e| e.to_string())?;
-        let log = store.save(&file_name, source).map_err(|e| e.to_string())?;
-        LogView::from(log)
-    };
-    app.emit(LOG_CHANGED, &file_name)
-        .map_err(|e| e.to_string())?;
-    Ok(view)
-}
+use collection::{LogStore, log_dir};
+use state::AppState;
+use tauri::Manager;
 
 /// Builds and runs the Tauri application.
+///
+/// Loads the log store before the window opens, then watches the log directory.
+///
+/// # Panics
+///
+/// - Panics if the log directory can't be resolved or loaded
+/// - Panics if the log store can't be loaded
+/// - Panics if the log directory can't be watched, since the store would drift from disk unnoticed.
+/// - Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Load log dir
+    // TODO: We should handle this via settings eventually and have fallback for poorly created settings. For now, we hard fail on it.
+    let log_dir = match log_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            panic!("failed to log directory: {e}")
+        }
+    };
+
+    // Init log store
+    let store = match LogStore::load(&log_dir) {
+        Ok(store) => store,
+        Err(e) => {
+            panic!("failed to load log store: {e}")
+        }
+    };
+
+    // Build tauri
     tauri::Builder::default()
-        .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![get_logs, get_log, save_log])
+        .manage(AppState::new(store))
+        .setup(move |app| {
+            // TODO: Recover from a failed watch more gracefully. For now the store would drift from disk unnoticed, so we hard fail on it.
+            match collection::watch(app.handle().clone(), &log_dir) {
+                Ok(watcher) => {
+                    app.manage(watcher);
+                }
+                Err(e) => {
+                    panic!("failed to watch {}: {e}", log_dir.display())
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_logs,
+            commands::get_log,
+            commands::reload_log,
+            commands::save_log,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

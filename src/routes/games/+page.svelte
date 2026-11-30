@@ -1,23 +1,26 @@
 <script lang="ts">
     import LogDetail from "$lib/components/LogDetail.svelte";
-    import { RATING_CLASSES, STATUS_CLASSES, STATUS_LABELS } from "$lib/logDisplay";
-    import { isValidLog, STATUSES } from "$lib/log";
+    import LogEdit from "$lib/components/LogEdit.svelte";
+    import {
+        RATING_CLASSES,
+        STATUS_CLASSES,
+        STATUS_LABELS,
+    } from "$lib/logDisplay";
+    import { STATUSES } from "$lib/log";
     import { logStore } from "$lib/logStore.svelte";
     import { Select } from "bits-ui";
     import { css } from "styled-system/css";
     import { flex, grid } from "styled-system/patterns";
 
-    /** Logs that failed at any stage, in file name order. */
-    const failed = $derived(logStore.logs.filter((log) => !isValidLog(log)));
-
-    /** Valid logs sorted alphabetically by display title. */
     const games = $derived(
-        logStore.logs.filter(isValidLog).toSorted((a, b) =>
+        logStore.logs.toSorted((a, b) =>
             a.metadata.title.localeCompare(b.metadata.title, undefined, {
                 sensitivity: "base",
             }),
         ),
     );
+
+    const failed = $derived(logStore.logs.filter((log) => log.error !== null));
 
     const filterItems = [
         { value: "all", label: "All" },
@@ -37,7 +40,11 @@
 
     let selectedFileName = $state<string | null>(null);
     let showFailed = $state(false);
-    const selected = $derived(games.find((log) => log.fileName === selectedFileName));
+    /** Whether the selected log is open in the editor. Changing the selection closes it and drops any draft (decision 11). */
+    let editing = $state(false);
+    const selected = $derived(
+        games.find((log) => log.fileName === selectedFileName),
+    );
 
     const cell = css({ px: "2", py: "0.5", textAlign: "left" });
 </script>
@@ -62,11 +69,16 @@
         })}
     >
         <div class={flex({ align: "center", gap: "2", fontSize: "xs" })}>
-            <span class={css({ color: "bone.300" })}>{visible.length} games</span>
+            <span class={css({ color: "bone.300" })}>
+                {visible.length} games
+            </span>
             {#if failed.length}
                 <button
                     type="button"
-                    onclick={() => (showFailed = true)}
+                    onclick={() => {
+                        showFailed = true;
+                        editing = false;
+                    }}
                     class={css({
                         color: "ember.400",
                         cursor: "pointer",
@@ -164,14 +176,19 @@
                         onclick={() => {
                             selectedFileName = log.fileName;
                             showFailed = false;
+                            editing = false;
                         }}
-                        aria-current={log.fileName === selectedFileName ? "true" : undefined}
+                        aria-current={log.fileName === selectedFileName
+                            ? "true"
+                            : undefined}
                         class={css({
                             cursor: "pointer",
                             borderTopWidth: "1px",
                             borderColor: "ink.800",
                             // NOTE: Having hover skip current row
-                            "&:not([aria-current=true]):hover": { bg: "ink.800" },
+                            "&:not([aria-current=true]):hover": {
+                                bg: "ink.800",
+                            },
                             "&[aria-current=true]": { bg: "arcane.800" },
                         })}
                     >
@@ -182,7 +199,10 @@
                                 class={css({
                                     textAlign: "left",
                                     cursor: "pointer",
-                                    _focusVisible: { outline: "1px solid", outlineColor: "arcane.300" },
+                                    _focusVisible: {
+                                        outline: "1px solid",
+                                        outlineColor: "arcane.300",
+                                    },
                                 })}
                             >
                                 {log.metadata.title}
@@ -190,16 +210,24 @@
                         </td>
                         <td class={cell}>
                             {#if log.metadata.details.status}
-                                <span class={STATUS_CLASSES[log.metadata.details.status]}
-                                    >{STATUS_LABELS[log.metadata.details.status]}</span
+                                <span
+                                    class={STATUS_CLASSES[
+                                        log.metadata.details.status
+                                    ]}
                                 >
+                                    {STATUS_LABELS[log.metadata.details.status]}
+                                </span>
                             {/if}
                         </td>
                         <td class={cell}>
                             {#if log.metadata.details.rating}
-                                <span class={RATING_CLASSES[log.metadata.details.rating]}
-                                    >{log.metadata.details.rating}</span
+                                <span
+                                    class={RATING_CLASSES[
+                                        log.metadata.details.rating
+                                    ]}
                                 >
+                                    {log.metadata.details.rating}
+                                </span>
                             {/if}
                         </td>
                     </tr>
@@ -226,7 +254,9 @@
             </h1>
             {#each failed as log (log.fileName)}
                 <section class={css({ mb: "4" })}>
-                    <code class={css({ fontWeight: "bold" })}>{log.fileName}</code>
+                    <code class={css({ fontWeight: "bold" })}>
+                        {log.fileName}
+                    </code>
                     <pre
                         class={css({
                             mt: "1",
@@ -236,10 +266,22 @@
                         })}>{log.error?.message}</pre>
                 </section>
             {/each}
+        {:else if editing && selectedFileName}
+            <!-- NOTE: keyed by file name so switching logs remounts the editor and re-reads disk -->
+            {#key selectedFileName}
+                <LogEdit fileName={selectedFileName} onclose={() => (editing = false)} />
+            {/key}
         {:else if selected}
-            <LogDetail log={selected} />
+            <LogDetail log={selected} onedit={() => (editing = true)} />
+        {:else if logStore.logs.length === 0}
+            <!-- NOTE: clears by itself once the file watcher emits `log-changed` for a new file -->
+            <p class={css({ color: "bone.300" })}>
+                No game logs yet. Add a <code>.md</code> file to the log directory.
+            </p>
         {:else}
-            <p class={css({ color: "bone.300" })}>Select a game to see its log.</p>
+            <p class={css({ color: "bone.300" })}>
+                Select a game to see its log.
+            </p>
         {/if}
     </section>
 </div>

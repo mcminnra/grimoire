@@ -1,16 +1,17 @@
+import type { AppError } from "$lib/error";
 import { getLog, getLogs, type LogView } from "$lib/log";
 
 // NOTE: module-level state is safe here only because the app never server-renders (`ssr = false`)
 
 /** Frontend mirror of backend log state. The backend stays the source of truth. */
 class LogStore {
-  /** Every log, valid and failed, in file name order. */
   logs = $state<LogView[]>([]);
 
   /**
    * Replaces every log with the backend's current state.
    *
-   * @throws The backend's message if the log directory cannot be loaded.
+   * @throws {@link AppError}
+   * - Propagates {@link getLogs} errors.
    */
   async load(): Promise<void> {
     this.logs = await getLogs();
@@ -19,11 +20,12 @@ class LogStore {
   /**
    * Refetches one log after the backend reports a change to it.
    *
-   * Replaces the log in place, inserts it in file name order if new, or drops it if the
-   * backend no longer has it.
+   * @remarks
+   * Replaces the log in place, inserts it in file name order if new, or drops it if the backend no longer has it.
    *
-   * @param fileName Key of the changed log.
-   * @throws The backend's message if the log directory cannot be loaded.
+   * @param fileName - Key of the changed log.
+   * @throws {@link AppError}
+   * - Propagates {@link getLog} errors.
    */
   async refresh(fileName: string): Promise<void> {
     const log = await getLog(fileName);

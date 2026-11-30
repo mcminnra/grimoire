@@ -14,6 +14,7 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
+    "@lucide/svelte": "^1.83.0",
     "@tauri-apps/api": "^2",
     "bits-ui": "^2.20.6"
   },
