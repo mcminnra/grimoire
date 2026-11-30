@@ -10,10 +10,10 @@ export interface AppError {
 }
 
 /**
- * Narrows a caught value to an `AppError`.
+ * Narrows a caught value to an {@link AppError}.
  *
- * @param e Value from a `catch` block.
- * @returns True when `e` has the `{ kind, message }` shape of an `AppError`.
+ * @param e - Value from a `catch` block.
+ * @returns True when `e` has the `{ kind, message }` shape of an {@link AppError}.
  */
 export function isAppError(e: unknown): e is AppError {
   return (

@@ -18,7 +18,7 @@ pub enum AppError {
 }
 
 impl AppError {
-    /// Stable camelCase name of the variant for the frontend.
+    /// Returns the stable camelCase name of the variant for the frontend.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::LogDirMissing(_) => "logDirMissing",
