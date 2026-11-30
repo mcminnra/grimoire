@@ -8,13 +8,14 @@ mod state;
 mod store;
 #[cfg(test)]
 mod test_util;
+mod watch;
 
 use error::AppError;
 use parse::log::LogView;
 use parse::parse::log_dir;
 use state::AppState;
 use store::{LogStore, Reload};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Event emitted with a log's `file_name` as payload whenever that log changes in state.
 const LOG_CHANGED: &str = "log-changed";
@@ -74,37 +75,60 @@ fn save_log(
 /// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
 /// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the store is updated.
 #[tauri::command(async)]
-fn reload_log(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    file_name: String,
-) -> Result<Option<LogView>, AppError> {
-    let (view, reload) = state.with_lock(|store| {
-        let reload = store.reload(&file_name)?;
-        Ok((store.get(&file_name).map(LogView::from), reload))
+fn reload_log(app: AppHandle, file_name: String) -> Result<Option<LogView>, AppError> {
+    reload_and_emit(&app, &file_name)
+}
+
+/// Reloads one log from disk and emits [`LOG_CHANGED`] if it changed, released from the lock before the emit.
+///
+/// Shared by [`reload_log`] and the file watcher so both follow the same lock-then-emit rule.
+///
+/// # Errors
+///
+/// - Propagates [`AppState::with_lock`] and [`LogStore::reload`] errors.
+/// - [`AppError::Internal`] if the emit fails.
+fn reload_and_emit(app: &AppHandle, file_name: &str) -> Result<Option<LogView>, AppError> {
+    let (view, reload) = app.state::<AppState>().with_lock(|store| {
+        let reload = store.reload(file_name)?;
+        Ok((store.get(file_name).map(LogView::from), reload))
     })?;
     if reload != Reload::Unchanged {
-        app.emit(LOG_CHANGED, &file_name)?;
+        app.emit(LOG_CHANGED, file_name)?;
     }
     Ok(view)
 }
 
 /// Builds and runs the Tauri application.
 ///
-/// Loads the log directory before the window opens. A failed load doesn't stop startup, every command returns the error instead.
+/// Loads the log directory before the window opens. A failed load doesn't stop startup, every command returns the error instead. Once the app is set up, the log directory is watched for changes, but only if it loaded.
 ///
 /// # Panics
 ///
 /// Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let store = log_dir().and_then(|dir| LogStore::load(&dir));
-    if let Err(e) = &store {
-        eprintln!("failed to load game logs: {e}");
-    }
+    let (watch_dir, store) =
+        match log_dir().and_then(|dir| LogStore::load(&dir).map(|store| (dir, store))) {
+            Ok((dir, store)) => (Some(dir), Ok(store)),
+            Err(e) => {
+                eprintln!("failed to load game logs: {e}");
+                (None, Err(e))
+            }
+        };
 
     tauri::Builder::default()
         .manage(AppState::new(store))
+        .setup(move |app| {
+            if let Some(dir) = watch_dir {
+                match watch::watch(app.handle().clone(), &dir) {
+                    Ok(watcher) => {
+                        app.manage(watcher);
+                    }
+                    Err(e) => eprintln!("failed to watch {}: {e}", dir.display()),
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_logs, get_log, reload_log, save_log
         ])
