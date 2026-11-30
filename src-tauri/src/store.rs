@@ -99,10 +99,8 @@ mod tests {
         let store = LogStore::load(&dir).unwrap();
         let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
         assert_eq!(keys, ["a.md", "broken.md"]);
-        assert_eq!(
-            store.get("broken.md").unwrap().error,
-            Some(LogError::MissingFrontmatter)
-        );
+        let error = &store.get("broken.md").unwrap().error;
+        assert!(matches!(error, Some(LogError::Parse(_))), "{error:?}");
     }
 
     #[test]
@@ -111,9 +109,9 @@ mod tests {
         let source = "---\ntitle: New\n---\nbody";
 
         let log = store.save("save.md", source.into()).unwrap();
-        assert_eq!(log.metadata.as_ref().unwrap().title, "New");
+        assert_eq!(log.metadata.title, "New");
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
-        assert_eq!(store.get("save.md").unwrap().body.as_deref(), Some("body"));
+        assert_eq!(store.get("save.md").unwrap().body, "body");
     }
 
     #[test]
@@ -121,7 +119,11 @@ mod tests {
         let (mut store, path) = store_with("invalid.md", "---\ntitle: Old\n---\n");
 
         let log = store.save("invalid.md", "no fence".into()).unwrap();
-        assert_eq!(log.error, Some(LogError::MissingFrontmatter));
+        assert!(
+            matches!(log.error, Some(LogError::Parse(_))),
+            "{:?}",
+            log.error
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), "no fence");
     }
 

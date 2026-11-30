@@ -21,12 +21,8 @@ export type Status = (typeof STATUSES)[number];
 /** A 1 to 5 rating. Mirrors the `Rating` value object. */
 export type Rating = 1 | 2 | 3 | 4 | 5;
 
-/** Why a log failed to load. Mirrors `LogError::kind()`. */
-export type LogErrorKind =
-  | "io"
-  | "missingFrontmatter"
-  | "unclosedFrontmatter"
-  | "parse";
+/** Why a log didn't load cleanly. Mirrors `LogError::kind()`. */
+export type LogErrorKind = "io" | "parse";
 
 /** Mirrors `LogError`. `message` may span several lines with a source snippet. */
 export interface LogError {
@@ -68,28 +64,12 @@ export interface LogView {
   fileName: string;
   /** Full file contents. Null only when the file couldn't be read at all. */
   source: string | null;
-  /** Parsed frontmatter. Null when any stage of loading failed. */
-  metadata: LogMetadata | null;
-  /** Everything after the frontmatter. Null when the file couldn't be read or split. */
-  body: string | null;
-  error: LogError | null;
-}
-
-/** A log that loaded cleanly, so its metadata and body are always present. */
-export type ValidLog = LogView & {
+  /** Parsed frontmatter, or only a title from the file stem when the frontmatter couldn't be parsed. */
   metadata: LogMetadata;
+  /** Text after the frontmatter, the whole file when the frontmatter couldn't be parsed, or empty when the file couldn't be read. */
   body: string;
-  error: null;
-};
-
-/**
- * Narrows a log to one that loaded cleanly.
- *
- * @param log - Log to check.
- * @returns True when the log has no error.
- */
-export function isValidLog(log: LogView): log is ValidLog {
-  return log.error === null && log.metadata !== null && log.body !== null;
+  /** Why the log didn't load cleanly. Bad or missing fields are dropped without one. */
+  error: LogError | null;
 }
 
 /** Event the backend emits with a log's `fileName` as payload whenever that log changes. */
@@ -101,7 +81,7 @@ export const LOG_CHANGED = "log-changed";
  * @remarks
  * The first call loads the log directory.
  *
- * @returns All logs, valid and failed, sorted by file name.
+ * @returns All logs, including ones with errors, sorted by file name.
  * @throws {@link AppError}
  * - `logDirMissing` if the log directory doesn't exist.
  * - `io` if the log directory can't be loaded.

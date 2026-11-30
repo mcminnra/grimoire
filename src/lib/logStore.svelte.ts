@@ -5,7 +5,6 @@ import { getLog, getLogs, type LogView } from "$lib/log";
 
 /** Frontend mirror of backend log state. The backend stays the source of truth. */
 class LogStore {
-  /** Every log, valid and failed, in file name order. */
   logs = $state<LogView[]>([]);
 
   /**

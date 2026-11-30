@@ -4,11 +4,11 @@ Full view of one game log: frontmatter details, tags, and body.
 -->
 <script lang="ts">
     import { RATING_CLASSES, STATUS_CLASSES, STATUS_LABELS } from "$lib/logDisplay";
-    import type { ValidLog } from "$lib/log";
+    import type { LogView } from "$lib/log";
     import { css } from "styled-system/css";
     import { flex, grid } from "styled-system/patterns";
 
-    let { log }: { log: ValidLog } = $props();
+    let { log }: { log: LogView } = $props();
 
     /** One row of the details panel. `valueClass` optionally colors the value. */
     interface DetailRow {
