@@ -81,7 +81,7 @@ impl LogStore {
     ///
     /// - [`AppError::InvalidFileName`] if `file_name` isn't a single `.md` file name, see [`validate_key`].
     /// - [`AppError::LogDirMissing`] if the log directory is gone. The store is left as it was.
-    /// - [`AppError::Io`] if the log's path can't be keyed.
+    /// - [`AppError::Internal`] if the validated key still can't be read back from the path, a broken invariant.
     pub fn reload(&mut self, file_name: &str) -> Result<Reload, AppError> {
         validate_key(file_name)?;
         self.ensure_dir()?;
@@ -95,7 +95,8 @@ impl LogStore {
             });
         }
 
-        let log = Log::load(path)?;
+        // NOTE: `validate_key` already guarantees a single UTF-8 file name, so a keying failure here is a bug
+        let log = Log::load(path).map_err(|e| AppError::Internal(e.to_string()))?;
         if self
             .logs
             .get(file_name)
@@ -117,6 +118,7 @@ impl LogStore {
     /// - [`AppError::LogDirMissing`] if the log directory is gone. Nothing is written.
     /// - [`AppError::Conflict`] if the file on disk differs from `expected` or is gone. Nothing is written.
     /// - [`AppError::Io`] if the file can't be read for the check or the write fails.
+    /// - [`AppError::Internal`] if the written file can't be keyed again, a broken invariant since the log was keyed when it loaded.
     pub fn save(
         &mut self,
         file_name: &str,
@@ -143,7 +145,9 @@ impl LogStore {
         }
 
         write_atomic(log.path(), &source).map_err(with_path)?;
-        *log = Log::parse(log.path().to_owned(), source)?;
+        // NOTE: the log was keyed when it loaded, so a keying failure after the write is a bug, not an IO problem
+        *log = Log::parse(log.path().to_owned(), source)
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         Ok(log)
     }
 }

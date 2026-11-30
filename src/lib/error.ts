@@ -9,7 +9,12 @@ export type AppErrorKind =
   | "io"
   | "internal";
 
-/** App-wide error. Mirrors `AppError`. Every backend command rejects with this shape. */
+/**
+ * App-wide error. Mirrors `AppError`.
+ *
+ * @remarks
+ * Every failure from our command code rejects with this shape. Tauri itself can still reject with a plain string before a command runs, for missing or mistyped arguments or unmanaged state, which {@link isAppError} rules out.
+ */
 export interface AppError {
   kind: AppErrorKind;
   message: string;

@@ -107,7 +107,7 @@ export function getLog(fileName: string): Promise<LogView | null> {
  * @throws {@link AppError}
  * - `invalidFileName` if `fileName` isn't a single `.md` file name.
  * - `logDirMissing` if the log directory is gone. The backend store is left as it was.
- * - `internal` if the backend store lock is poisoned or the emit fails.
+ * - `internal` if the backend store lock is poisoned, the emit fails, or a store invariant breaks.
  */
 export function reloadLog(fileName: string): Promise<LogView | null> {
   return invoke<LogView | null>("reload_log", { fileName });
@@ -128,7 +128,7 @@ export function reloadLog(fileName: string): Promise<LogView | null> {
  * - `logDirMissing` if the log directory is gone. Nothing is written.
  * - `conflict` if the file changed or was deleted on disk since `expected` was loaded. Nothing is written.
  * - `io` if the file can't be read for the check or the write fails.
- * - `internal` if the backend store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
+ * - `internal` if the backend store lock is poisoned, the emit fails, or a store invariant breaks. A failed emit happens after the write, so the file is already saved.
  */
 export function saveLog(fileName: string, source: string, expected: string): Promise<LogView> {
   return invoke<LogView>("save_log", { fileName, source, expected });

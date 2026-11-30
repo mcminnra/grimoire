@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use super::dir::is_log_file;
 use crate::error::AppError;
 use crate::event::AppEvent;
+use crate::state::AppState;
 
 /// How long a burst of events on one path has to settle before it's handled (decision 9).
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -23,7 +24,7 @@ pub struct LogWatcher {
 
 /// Starts watching `dir` and reloads every log file that changes in it.
 ///
-/// Each changed log goes through [`crate::commands::reload_and_emit`], so the store updates and the frontend gets [`AppEvent::LogChanged`]. Failures while handling events never stop the watch, they're reported with [`report`].
+/// Each changed log goes through [`crate::commands::reload_log`], so the store updates and the frontend gets [`AppEvent::LogChanged`]. Failures while handling events never stop the watch, they're reported with [`report`].
 ///
 /// # Errors
 ///
@@ -40,8 +41,11 @@ pub fn watch(app: AppHandle, dir: &Path) -> notify::Result<LogWatcher> {
     let handler = move |result: DebounceEventResult| match result {
         Ok(events) => {
             let paths = events.iter().flat_map(|event| event.paths.iter());
+            // NOTE: the watcher isn't a command, so it looks the state up itself. It's managed before `setup()` starts the watch
+            let state = app.state::<AppState>();
             for file_name in log_keys(&dirs, paths) {
-                if let Err(e) = crate::commands::reload_and_emit(&app, &file_name) {
+                // NOTE: commands take owned handles, and both clones only copy shared references
+                if let Err(e) = crate::commands::reload_log(app.clone(), state.clone(), file_name) {
                     report(&app, &e);
                     // NOTE: every other key in the batch would fail the same way, so report the missing dir once
                     if matches!(e, AppError::LogDirMissing(_)) {

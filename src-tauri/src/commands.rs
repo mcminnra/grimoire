@@ -1,6 +1,6 @@
 //! The Tauri commands the frontend calls.
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::collection::{LogView, Reload};
 use crate::error::AppError;
@@ -37,7 +37,7 @@ pub fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<L
 /// - [`AppError::Conflict`] if the file on disk changed or was deleted since `expected` was loaded. Nothing is written.
 /// - [`AppError::LogDirMissing`] if the log directory is gone. Nothing is written.
 /// - [`AppError::Io`] if the file can't be read for the check or the write fails.
-/// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
+/// - [`AppError::Internal`] if the store lock is poisoned, the emit fails, or a store invariant breaks. A failed emit happens after the write, so the file is already saved.
 #[tauri::command(async)]
 pub fn save_log(
     app: AppHandle,
@@ -57,33 +57,26 @@ pub fn save_log(
 
 /// Re-reads one log from disk, updates the store, and emits [`AppEvent::LogChanged`] if it changed.
 ///
-/// Returns the log as it is on disk now, or `None` if the file is gone.
-///
 /// # Errors
 ///
 /// - [`AppError::InvalidFileName`] if `file_name` isn't a single `.md` file name.
 /// - [`AppError::LogDirMissing`] if the log directory is gone. The store is left as it was.
-/// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the store is updated.
+/// - [`AppError::Internal`] if the store lock is poisoned, the emit fails, or a store invariant breaks. A failed emit happens after the store is updated.
 #[tauri::command(async)]
-pub fn reload_log(app: AppHandle, file_name: String) -> Result<Option<LogView>, AppError> {
-    reload_and_emit(&app, &file_name)
-}
-
-/// Reloads one log from disk and emits [`AppEvent::LogChanged`] if it changed, released from the lock before the emit.
-///
-/// Shared by [`reload_log`] and the file watcher so both follow the same lock-then-emit rule.
-///
-/// # Errors
-///
-/// - Propagates [`AppState::with_lock`] and [`LogStore::reload`](crate::collection::LogStore::reload) errors.
-/// - [`AppError::Internal`] if the emit fails.
-pub fn reload_and_emit(app: &AppHandle, file_name: &str) -> Result<Option<LogView>, AppError> {
-    let (view, reload) = app.state::<AppState>().with_lock(|store| {
-        let reload = store.reload(file_name)?;
-        Ok((store.get(file_name).map(LogView::from), reload))
+pub fn reload_log(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_name: String,
+) -> Result<Option<LogView>, AppError> {
+    let (view, reload) = state.with_lock(|store| {
+        let reload = store.reload(&file_name)?;
+        Ok((store.get(&file_name).map(LogView::from), reload))
     })?;
     if reload != Reload::Unchanged {
-        AppEvent::LogChanged { file_name }.emit(app)?;
+        AppEvent::LogChanged {
+            file_name: &file_name,
+        }
+        .emit(&app)?;
     }
     Ok(view)
 }

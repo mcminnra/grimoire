@@ -17,7 +17,8 @@ use tauri::Manager;
 ///
 /// # Panics
 ///
-/// - Panics if the log directory can't be resolved or loaded, since the app never runs with a degraded store.
+/// - Panics if the log directory can't be resolved or loaded
+/// - Panics if the log store can't be loaded
 /// - Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
