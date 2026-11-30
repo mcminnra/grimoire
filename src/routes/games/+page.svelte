@@ -238,6 +238,11 @@
             {/each}
         {:else if selected}
             <LogDetail log={selected} />
+        {:else if logStore.logs.length === 0}
+            <!-- NOTE: clears by itself once the file watcher emits `log-changed` for a new file -->
+            <p class={css({ color: "bone.300" })}>
+                No game logs yet. Add a <code>.md</code> file to the log directory.
+            </p>
         {:else}
             <p class={css({ color: "bone.300" })}>Select a game to see its log.</p>
         {/if}

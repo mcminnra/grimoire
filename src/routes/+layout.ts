@@ -18,6 +18,9 @@ export async function load() {
   try {
     await logStore.load();
   } catch (e) {
+    if (isAppError(e) && e.kind === "logDirMissing") {
+      error(500, `${e.message}. Create it and restart Grimoire.`);
+    }
     // NOTE: AppErrors are objects, so `${e}` alone would render as [object Object]
     const message = isAppError(e) ? e.message : String(e);
     error(500, `Failed to load game logs: ${message}`);

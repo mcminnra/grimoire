@@ -4,11 +4,13 @@ mod parse {
     pub mod parse;
 }
 mod error;
+mod state;
 mod store;
 
 use error::AppError;
 use parse::log::LogView;
-use store::AppState;
+use state::AppState;
+use store::LogStore;
 use tauri::{AppHandle, Emitter, State};
 
 /// Event emitted with a log's `file_name` as payload whenever that log changes in state.
@@ -16,32 +18,26 @@ const LOG_CHANGED: &str = "log-changed";
 
 /// Returns every log, sorted by file name.
 ///
-/// The first call loads the log directory.
-///
 /// # Errors
 ///
-/// - [`AppError::LogDirMissing`] if the log directory doesn't exist.
-/// - [`AppError::Io`] if the log directory can't be loaded.
+/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
+/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
 /// - [`AppError::Internal`] if the store lock is poisoned.
 #[tauri::command(async)]
 fn get_logs(state: State<'_, AppState>) -> Result<Vec<LogView>, AppError> {
-    let mut store = store::lock(&state)?;
-    let logs = store.logs()?;
-    Ok(logs.values().map(LogView::from).collect())
+    state.with_lock(|store| Ok(store.logs().values().map(LogView::from).collect()))
 }
 
 /// Returns the log keyed by `file_name`, or `None` if there isn't one.
 ///
 /// # Errors
 ///
-/// - [`AppError::LogDirMissing`] if the log directory doesn't exist.
-/// - [`AppError::Io`] if the log directory can't be loaded.
+/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
+/// - [`AppError::Io`] if the log directory couldn't be loaded at startup.
 /// - [`AppError::Internal`] if the store lock is poisoned.
 #[tauri::command(async)]
 fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<LogView>, AppError> {
-    let mut store = store::lock(&state)?;
-    let log = store.get(&file_name)?;
-    Ok(log.map(LogView::from))
+    state.with_lock(|store| Ok(store.get(&file_name).map(LogView::from)))
 }
 
 /// Writes `source` to the log's file, re-parses it, and emits [`LOG_CHANGED`].
@@ -49,7 +45,8 @@ fn get_log(state: State<'_, AppState>, file_name: String) -> Result<Option<LogVi
 /// # Errors
 ///
 /// - [`AppError::NotFound`] if no log has that file name.
-/// - [`AppError::Io`] if the log directory can't be loaded or the write fails.
+/// - [`AppError::LogDirMissing`] if the log directory was missing at startup.
+/// - [`AppError::Io`] if the log directory couldn't be loaded at startup or the write fails.
 /// - [`AppError::Internal`] if the store lock is poisoned or the emit fails. A failed emit happens after the write, so the file is already saved.
 #[tauri::command(async)]
 fn save_log(
@@ -58,24 +55,27 @@ fn save_log(
     file_name: String,
     source: String,
 ) -> Result<LogView, AppError> {
-    let view = {
-        let mut store = store::lock(&state)?;
-        let log = store.save(&file_name, source)?;
-        LogView::from(log)
-    };
+    let view = state.with_lock(|store| Ok(LogView::from(store.save(&file_name, source)?)))?;
     app.emit(LOG_CHANGED, &file_name)?;
     Ok(view)
 }
 
 /// Builds and runs the Tauri application.
 ///
+/// Loads the log directory before the window opens. A failed load doesn't stop startup, every command returns the error instead.
+///
 /// # Panics
 ///
 /// Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let store = LogStore::load();
+    if let Err(e) = &store {
+        eprintln!("failed to load game logs: {e}");
+    }
+
     tauri::Builder::default()
-        .manage(AppState::default())
+        .manage(AppState::new(store))
         .invoke_handler(tauri::generate_handler![get_logs, get_log, save_log])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
