@@ -6,9 +6,12 @@ mod parse {
 mod error;
 mod state;
 mod store;
+#[cfg(test)]
+mod test_util;
 
 use error::AppError;
 use parse::log::LogView;
+use parse::parse::log_dir;
 use state::AppState;
 use store::LogStore;
 use tauri::{AppHandle, Emitter, State};
@@ -69,7 +72,7 @@ fn save_log(
 /// Panics if the Tauri application fails to start.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let store = LogStore::load();
+    let store = log_dir().and_then(|dir| LogStore::load(&dir));
     if let Err(e) = &store {
         eprintln!("failed to load game logs: {e}");
     }

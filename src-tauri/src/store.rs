@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use crate::error::AppError;
 use crate::parse::log::Log;
@@ -14,15 +15,15 @@ pub struct LogStore {
 }
 
 impl LogStore {
-    /// Loads every log from the log directory.
+    /// Loads every log from `dir`.
     ///
     /// An empty directory is a store with no logs, not an error.
     ///
     /// # Errors
     ///
     /// - Propagates [`load_logs`] errors.
-    pub fn load() -> Result<Self, AppError> {
-        let logs = load_logs()?
+    pub fn load(dir: &Path) -> Result<Self, AppError> {
+        let logs = load_logs(dir)?
             .into_iter()
             .map(|log| (log.file_name().to_owned(), log))
             .collect();
@@ -74,6 +75,7 @@ impl LogStore {
 mod tests {
     use super::*;
     use crate::parse::error::LogError;
+    use crate::test_util::fresh_dir;
     use std::path::PathBuf;
 
     /// A store preloaded with one log backed by a fresh file under the OS temp dir.
@@ -86,6 +88,21 @@ mod tests {
         let log = Log::parse(path.clone(), source.into()).unwrap();
         let logs = BTreeMap::from([(file_name.to_string(), log)]);
         (LogStore::from_logs(logs), path)
+    }
+
+    #[test]
+    fn load_keys_logs_by_file_name() {
+        let dir = fresh_dir("store-load");
+        fs::write(dir.join("a.md"), "---\ntitle: A\n---\n").unwrap();
+        fs::write(dir.join("broken.md"), "no fence").unwrap();
+
+        let store = LogStore::load(&dir).unwrap();
+        let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["a.md", "broken.md"]);
+        assert_eq!(
+            store.get("broken.md").unwrap().error,
+            Some(LogError::MissingFrontmatter)
+        );
     }
 
     #[test]
