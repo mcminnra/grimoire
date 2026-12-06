@@ -3,9 +3,9 @@ mod collection;
 mod error;
 mod stats;
 mod store;
-mod theme;
 #[cfg(test)]
 mod test_util;
+mod theme;
 mod ui;
 mod watcher;
 

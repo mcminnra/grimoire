@@ -1,0 +1,26 @@
+# Review
+
+- [ ] src/atomic_write.rs
+- [ ] src/collection.rs
+- [ ] src/collection/dir.rs
+- [ ] src/collection/error.rs
+- [ ] src/collection/frontmatter.rs
+- [ ] src/collection/log.rs
+- [ ] src/collection/metadata.rs
+- [ ] src/collection/store.rs
+- [ ] src/collection/watch.rs
+- [ ] src/error.rs
+- [ ] src/main.rs
+- [ ] src/stats.rs
+- [ ] src/store.rs
+- [ ] src/test_util.rs
+- [ ] src/theme.rs
+- [ ] src/theme/palette.rs
+- [ ] src/ui.rs
+- [ ] src/ui/display.rs
+- [ ] src/ui/games.rs
+- [ ] src/ui/log_detail.rs
+- [ ] src/ui/log_edit.rs
+- [ ] src/ui/shell.rs
+- [ ] src/ui/stats.rs
+- [ ] src/watcher.rs
