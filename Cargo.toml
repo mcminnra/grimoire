@@ -1,0 +1,25 @@
+[package]
+name = "grimoire"
+version = "0.0.0"
+description = "Video game journaling system"
+authors = [""]
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.100"
+
+[dependencies]
+gpui-kit = "0.12"
+serde = { version = "1", features = ["derive"] }
+jiff = { version = "1.0.2", features = ["serde"] }
+thiserror = "2"
+serde-saphyr = "2.2"
+serde_json = "1"
+notify-debouncer-full = "0.8"
+futures = "0.3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
