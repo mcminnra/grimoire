@@ -1,5 +1,3 @@
-use std::iter;
-
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{IndexPath, Sizable, h_flex, v_flex};
@@ -81,6 +79,41 @@ impl TableDelegate for GamesTable {
 }
 
 // TODO(human): Add Documentation
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    NotBacklog,
+    Status(Status),
+}
+
+impl Filter {
+    // TODO(human): Add Documentation
+    fn options() -> impl Iterator<Item = Filter> {
+        [Filter::All, Filter::NotBacklog]
+            .into_iter()
+            .chain(Status::ALL.map(Filter::Status))
+    }
+
+    // TODO(human): Add Documentation
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::NotBacklog => "Not Backlog",
+            Filter::Status(status) => status_label(status),
+        }
+    }
+
+    // TODO(human): Add Documentation
+    fn matches(self, status: Option<Status>) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::NotBacklog => status.is_some_and(|status| status != Status::Backlog),
+            Filter::Status(wanted) => status == Some(wanted),
+        }
+    }
+}
+
+// TODO(human): Add Documentation
 enum Pane {
     Detail,
     Failed,
@@ -92,7 +125,7 @@ pub struct GamesPage {
     logs: Entity<Logs>,
     table: Entity<TableState<GamesTable>>,
     filter_select: Entity<SelectState<Vec<&'static str>>>,
-    filter: Option<Status>,
+    filter: Filter,
     selected: Option<String>,
     pane: Pane,
     _subscriptions: Vec<Subscription>,
@@ -107,8 +140,7 @@ impl GamesPage {
                 .col_resizable(false)
                 .sortable(false)
         });
-        let items: Vec<&'static str> =
-            iter::once("All").chain(Status::ALL.map(status_label)).collect();
+        let items: Vec<&'static str> = Filter::options().map(Filter::label).collect();
         let filter_select =
             cx.new(|cx| SelectState::new(items, Some(IndexPath::new(0)), window, cx));
 
@@ -134,11 +166,9 @@ impl GamesPage {
                 &filter_select,
                 |this, _, event: &SelectEvent<Vec<&'static str>>, cx| {
                     let SelectEvent::Confirm(label) = event;
-                    this.filter = label.and_then(|label| {
-                        Status::ALL
-                            .into_iter()
-                            .find(|status| status_label(*status) == label)
-                    });
+                    this.filter = label
+                        .and_then(|label| Filter::options().find(|filter| filter.label() == label))
+                        .unwrap_or(Filter::All);
                     this.refresh_rows(cx);
                 },
             ),
@@ -148,7 +178,7 @@ impl GamesPage {
             logs,
             table,
             filter_select,
-            filter: None,
+            filter: Filter::All,
             selected: None,
             pane: Pane::Detail,
             _subscriptions: subscriptions,
@@ -164,7 +194,7 @@ impl GamesPage {
             .store()
             .logs()
             .values()
-            .filter(|log| self.filter.is_none() || log.metadata.details.status == self.filter)
+            .filter(|log| self.filter.matches(log.metadata.details.status))
             .map(Row::from)
             .collect();
         // NOTE: approximates the old `localeCompare` with `sensitivity: "base"`

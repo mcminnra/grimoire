@@ -215,7 +215,14 @@ impl Render for LogEdit {
             .child(body)
             .child(
                 h_flex()
+                    .justify_between()
                     .gap_2()
+                    .child(
+                        Button::new("close")
+                            .xsmall()
+                            .label(if ready { "Cancel" } else { "Close" })
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LogEditEvent::Close))),
+                    )
                     .child(
                         Button::new("save")
                             .primary()
@@ -223,12 +230,6 @@ impl Render for LogEdit {
                             .label("Save")
                             .disabled(!ready)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    )
-                    .child(
-                        Button::new("close")
-                            .xsmall()
-                            .label(if ready { "Cancel" } else { "Close" })
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LogEditEvent::Close))),
                     ),
             )
             .when_some(self.message.clone(), |this, message| {

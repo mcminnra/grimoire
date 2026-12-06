@@ -52,7 +52,7 @@ impl Shell {
         Self {
             page: Page::Games,
             games: cx.new(|cx| GamesPage::new(logs.clone(), window, cx)),
-            stats: cx.new(|cx| StatsPage::new(logs.clone(), cx)),
+            stats: cx.new(|cx| StatsPage::new(logs.clone(), window, cx)),
             error: None,
             _subscription: subscription,
         }
