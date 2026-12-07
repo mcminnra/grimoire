@@ -1,15 +1,76 @@
-use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use std::collections::{BTreeMap, BTreeSet};
+
 use gpui_kit::component::h_flex;
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render, Styled,
     Subscription, Window, div, px,
 };
 
 use super::display::{rating_value_color, status_color, status_label};
-use crate::collection::Status;
-use crate::stats::{TagRating, average_rating_by_tag, status_counts};
-use crate::store::Logs;
+use crate::logs::{Log, Logs, Status};
 use crate::theme::{BONE_300, INK_700, color};
+
+// TODO(human): Add Documentation
+#[derive(Debug, Clone, PartialEq)]
+pub struct TagRating {
+    pub tag: String,
+    pub average: f64,
+    pub count: usize,
+}
+
+// TODO(human): Add Documentation
+pub fn status_counts<'a>(logs: impl IntoIterator<Item = &'a Log>) -> Vec<(Option<Status>, usize)> {
+    let logs: Vec<&Log> = logs.into_iter().collect();
+    let count = |status: Option<Status>| {
+        logs.iter()
+            .filter(|log| log.metadata.details.status == status)
+            .count()
+    };
+    Status::ALL
+        .iter()
+        .map(|status| Some(*status))
+        .chain([None])
+        .map(|status| (status, count(status)))
+        .collect()
+}
+
+// TODO(human): Add Documentation
+pub fn average_rating_by_tag<'a>(logs: impl IntoIterator<Item = &'a Log>) -> Vec<TagRating> {
+    let mut totals: BTreeMap<&str, (u32, usize)> = BTreeMap::new();
+    for log in logs {
+        let Some(rating) = log.metadata.details.rating else {
+            continue;
+        };
+        let tags: BTreeSet<&str> = log
+            .metadata
+            .tags
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        for tag in tags {
+            let total = totals.entry(tag).or_default();
+            total.0 += u32::from(rating.get());
+            total.1 += 1;
+        }
+    }
+    let mut ratings: Vec<TagRating> = totals
+        .into_iter()
+        .map(|(tag, (sum, count))| TagRating {
+            tag: tag.to_owned(),
+            average: f64::from(sum) / count as f64,
+            count,
+        })
+        .collect();
+    ratings.sort_by(|a, b| {
+        b.average
+            .total_cmp(&a.average)
+            .then(b.count.cmp(&a.count))
+            .then(a.tag.cmp(&b.tag))
+    });
+    ratings
+}
 
 // TODO(human): Add Documentation
 fn scrollbar_gutter() -> Column {
@@ -41,7 +102,10 @@ impl TableDelegate for StatusTable {
     fn column(&self, col_ix: usize, _: &App) -> Column {
         match col_ix {
             0 => Column::new("status", "Status").width(px(200.)),
-            1 => Column::new("count", "Count").width(px(80.)).text_right().fixed_right(),
+            1 => Column::new("count", "Count")
+                .width(px(80.))
+                .text_right()
+                .fixed_right(),
             _ => scrollbar_gutter(),
         }
     }
@@ -91,8 +155,14 @@ impl TableDelegate for TagTable {
     fn column(&self, col_ix: usize, _: &App) -> Column {
         match col_ix {
             0 => Column::new("tag", "Tag").width(px(240.)),
-            1 => Column::new("avg", "Avg").width(px(80.)).text_right().fixed_right(),
-            2 => Column::new("rated", "Rated").width(px(80.)).text_right().fixed_right(),
+            1 => Column::new("avg", "Avg")
+                .width(px(80.))
+                .text_right()
+                .fixed_right(),
+            2 => Column::new("rated", "Rated")
+                .width(px(80.))
+                .text_right()
+                .fixed_right(),
             _ => scrollbar_gutter(),
         }
     }
@@ -158,11 +228,17 @@ impl StatsPage {
             .row_selectable(false)
         });
         let tags = cx.new(|cx| {
-            TableState::new(TagTable { ratings: Vec::new() }, window, cx)
-                .col_movable(false)
-                .col_resizable(false)
-                .sortable(false)
-                .row_selectable(false)
+            TableState::new(
+                TagTable {
+                    ratings: Vec::new(),
+                },
+                window,
+                cx,
+            )
+            .col_movable(false)
+            .col_resizable(false)
+            .sortable(false)
+            .row_selectable(false)
         });
         let subscription = cx.observe(&logs, |this, _, cx| this.refresh(cx));
         let mut this = Self {
@@ -210,7 +286,79 @@ impl Render for StatsPage {
             .items_start()
             .gap_3()
             // NOTE: right-fixed numeric columns pin to the table's right edge, the border would split them off
-            .child(panel(DataTable::new(&self.statuses).fixed_cols_border(false)))
+            .child(panel(
+                DataTable::new(&self.statuses).fixed_cols_border(false),
+            ))
             .child(panel(DataTable::new(&self.tags).fixed_cols_border(false)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn log(name: &str, frontmatter: &str) -> Log {
+        Log::parse(
+            PathBuf::from(format!("/logs/{name}")),
+            format!("---\ntitle: {name}\n{frontmatter}---\n"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn status_counts_follow_status_order_with_none_last() {
+        let logs = [
+            log("a.md", "log:\n  status: mastered\n"),
+            log("b.md", "log:\n  status: backlog\n"),
+            log("c.md", "log:\n  status: backlog\n"),
+            log("d.md", ""),
+        ];
+        let counts = status_counts(&logs);
+        assert_eq!(counts.len(), Status::ALL.len() + 1);
+        assert_eq!(counts[0], (Some(Status::Backlog), 2));
+        assert_eq!(counts[1], (Some(Status::Playing), 0));
+        assert_eq!(counts[6], (Some(Status::Mastered), 1));
+        assert_eq!(counts[7], (None, 1));
+    }
+
+    #[test]
+    fn average_rating_by_tag_skips_unrated_and_sorts() {
+        let logs = [
+            log("a.md", "tags: [rpg, indie]\nlog:\n  rating: 5\n"),
+            log("b.md", "tags: [rpg]\nlog:\n  rating: 3\n"),
+            log("c.md", "tags: [rpg, rpg]\nlog:\n  rating: 4\n"),
+            log("d.md", "tags: [indie]\n"),
+        ];
+        let ratings = average_rating_by_tag(&logs);
+        assert_eq!(
+            ratings,
+            [
+                TagRating {
+                    tag: "indie".into(),
+                    average: 5.0,
+                    count: 1
+                },
+                TagRating {
+                    tag: "rpg".into(),
+                    average: 4.0,
+                    count: 3
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn average_rating_ties_break_on_count_then_name() {
+        let logs = [
+            log("a.md", "tags: [b, a]\nlog:\n  rating: 4\n"),
+            log("b.md", "tags: [c]\nlog:\n  rating: 4\n"),
+            log("c.md", "tags: [c]\nlog:\n  rating: 4\n"),
+        ];
+        let tags: Vec<_> = average_rating_by_tag(&logs)
+            .into_iter()
+            .map(|r| r.tag)
+            .collect();
+        assert_eq!(tags, ["c", "a", "b"]);
     }
 }

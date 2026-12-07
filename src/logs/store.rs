@@ -1,3 +1,4 @@
+// TODO(human): Update stale documentation
 //! The in-memory set of logs, kept in step with the log directory.
 
 use std::collections::BTreeMap;
@@ -5,8 +6,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::{Context, EventEmitter};
+
 use super::dir::{load_logs, validate_key};
 use super::log::Log;
+use super::watch::LogWatcher;
 use crate::atomic_write::write_atomic;
 use crate::error::AppError;
 
@@ -159,10 +163,75 @@ impl LogStore {
     }
 }
 
+// TODO(human): Add Documentation
+#[derive(Debug, Clone)]
+pub enum LogEvent {
+    Changed(String),
+    Error(AppError),
+}
+
+// TODO(human): Add Documentation
+pub struct Logs {
+    store: LogStore,
+    watcher: Option<LogWatcher>,
+}
+
+impl EventEmitter<LogEvent> for Logs {}
+
+impl Logs {
+    // TODO(human): Add Documentation
+    pub fn new(store: LogStore) -> Self {
+        Self {
+            store,
+            watcher: None,
+        }
+    }
+
+    // TODO(human): Add Documentation
+    pub fn store(&self) -> &LogStore {
+        &self.store
+    }
+
+    // TODO(human): Add Documentation
+    pub fn set_watcher(&mut self, watcher: LogWatcher) {
+        self.watcher = Some(watcher);
+    }
+
+    // TODO(human): Add Documentation
+    pub fn reload(&mut self, file_name: &str, cx: &mut Context<Self>) -> Result<Reload, AppError> {
+        let reload = self.store.reload(file_name)?;
+        if reload != Reload::Unchanged {
+            cx.emit(LogEvent::Changed(file_name.to_owned()));
+            cx.notify();
+        }
+        Ok(reload)
+    }
+
+    // TODO(human): Add Documentation
+    pub fn save(
+        &mut self,
+        file_name: &str,
+        source: String,
+        expected: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), AppError> {
+        self.store.save(file_name, source, expected)?;
+        cx.emit(LogEvent::Changed(file_name.to_owned()));
+        cx.notify();
+        Ok(())
+    }
+
+    // TODO(human): Add Documentation
+    pub fn report(&mut self, error: AppError, cx: &mut Context<Self>) {
+        eprintln!("{error}");
+        cx.emit(LogEvent::Error(error));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collection::error::LogError;
+    use crate::logs::error::LogError;
     use crate::test_util::fresh_dir;
 
     /// A store loaded from a fresh dir named after `test`, holding one log written to disk.

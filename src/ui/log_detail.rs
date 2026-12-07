@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use super::display::{rating_color, status_color, status_label};
-use crate::collection::Log;
+use crate::logs::Log;
 use crate::theme::{ARCANE_800, BONE_100, BONE_300, color};
 
 // TODO(human): Add Documentation
@@ -17,18 +17,30 @@ pub fn render(
 ) -> impl IntoElement {
     let details = &log.metadata.details;
     let rows: Vec<(&str, String, Option<Hsla>)> = [
-        details
-            .status
-            .map(|status| ("Status", status_label(status).to_owned(), Some(status_color(status)))),
-        details
-            .rating
-            .map(|rating| ("Rating", format!("{} / 5", rating.get()), Some(rating_color(rating)))),
+        details.status.map(|status| {
+            (
+                "Status",
+                status_label(status).to_owned(),
+                Some(status_color(status)),
+            )
+        }),
+        details.rating.map(|rating| {
+            (
+                "Rating",
+                format!("{} / 5", rating.get()),
+                Some(rating_color(rating)),
+            )
+        }),
         details
             .played_platform
             .clone()
             .map(|platform| ("Platform", platform, None)),
-        details.started.map(|date| ("Started", date.to_string(), None)),
-        details.finished.map(|date| ("Finished", date.to_string(), None)),
+        details
+            .started
+            .map(|date| ("Started", date.to_string(), None)),
+        details
+            .finished
+            .map(|date| ("Finished", date.to_string(), None)),
         details
             .hours_played
             .map(|hours| ("Hours played", hours.to_string(), None)),
@@ -75,14 +87,29 @@ pub fn render(
                         .gap_0p5()
                         .mb_4()
                         .child(div().text_xs().text_color(color(BONE_300)).child(name))
-                        .child(div().when_some(value_color, |d, c| d.text_color(c)).child(value))
+                        .child(
+                            div()
+                                .when_some(value_color, |d, c| d.text_color(c))
+                                .child(value),
+                        )
                 },
             )))
         })
         .when(!tags.is_empty(), |this| {
-            this.child(h_flex().flex_wrap().gap_2().mb_6().children(tags.into_iter().map(
-                |tag| div().px_2().py_0p5().text_xs().bg(color(ARCANE_800)).child(tag),
-            )))
+            this.child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .mb_6()
+                    .children(tags.into_iter().map(|tag| {
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .text_xs()
+                            .bg(color(ARCANE_800))
+                            .child(tag)
+                    })),
+            )
         })
         // TODO: render markdown instead of raw text
         .child(

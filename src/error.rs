@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::collection::LogError;
+use crate::logs::LogError;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AppError {

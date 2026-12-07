@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::games::GamesPage;
 use super::stats::StatsPage;
 use crate::error::AppError;
-use crate::store::{LogEvent, Logs};
+use crate::logs::{LogEvent, Logs};
 use crate::theme::{BONE_50, EMBER_100, EMBER_800, EMBER_900, INK_900, color};
 
 // TODO(human): Add Documentation
@@ -62,7 +62,12 @@ impl Shell {
         TitleBar::new().child(
             h_flex()
                 .gap_4()
-                .child(div().text_sm().font_weight(FontWeight::BOLD).child("Grimoire"))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Grimoire"),
+                )
                 .child(h_flex().gap_1().children(Page::ALL.map(|page| {
                     Button::new(SharedString::from(page.label()))
                         .ghost()
@@ -115,15 +120,9 @@ impl Render for Shell {
             .text_color(color(BONE_50))
             .child(self.render_title_bar(cx))
             .children(self.render_error(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .p_3()
-                    .map(|this| match self.page {
-                        Page::Games => this.child(self.games.clone()),
-                        Page::Stats => this.child(self.stats.clone()),
-                    }),
-            )
+            .child(div().flex_1().min_h_0().p_3().map(|this| match self.page {
+                Page::Games => this.child(self.games.clone()),
+                Page::Stats => this.child(self.stats.clone()),
+            }))
     }
 }

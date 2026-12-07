@@ -3,15 +3,14 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, T
 use gpui_kit::component::{IndexPath, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, AppContext, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    App, AppContext, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
 use super::display::{rating_color, status_color, status_label};
 use super::log_detail;
 use super::log_edit::{LogEdit, LogEditEvent};
-use crate::collection::{Log, Rating, Status};
-use crate::store::Logs;
+use crate::logs::{Log, Logs, Rating, Status};
 use crate::theme::{BONE_300, EMBER_100, EMBER_400, INK_700, color};
 
 // TODO(human): Add Documentation
@@ -69,10 +68,12 @@ impl TableDelegate for GamesTable {
         match col_ix {
             0 => cell.child(row.title.clone()),
             1 => cell.when_some(row.status, |cell, status| {
-                cell.text_color(status_color(status)).child(status_label(status))
+                cell.text_color(status_color(status))
+                    .child(status_label(status))
             }),
             _ => cell.when_some(row.rating, |cell, rating| {
-                cell.text_color(rating_color(rating)).child(rating.get().to_string())
+                cell.text_color(rating_color(rating))
+                    .child(rating.get().to_string())
             }),
         }
     }
@@ -242,7 +243,11 @@ impl GamesPage {
                 h_flex()
                     .gap_2()
                     .text_xs()
-                    .child(div().text_color(color(BONE_300)).child(format!("{visible} games")))
+                    .child(
+                        div()
+                            .text_color(color(BONE_300))
+                            .child(format!("{visible} games")),
+                    )
                     .when(failed > 0, |this| {
                         this.child(
                             div()
@@ -258,7 +263,11 @@ impl GamesPage {
                     }),
             )
             // NOTE: Select's root is size_full, so the wrapper sets its width
-            .child(div().w(px(144.)).child(Select::new(&self.filter_select).xsmall()));
+            .child(
+                div()
+                    .w(px(144.))
+                    .child(Select::new(&self.filter_select).xsmall()),
+            );
         // NOTE: mirrors the pane row's two equal columns so the filter lines up with the table
         h_flex()
             .w_full()
@@ -312,9 +321,14 @@ impl GamesPage {
                     .into_any_element(),
             },
         };
-        div()
-            .size_full()
-            .child(div().id("log-pane").size_full().overflow_y_scroll().p_3().child(content))
+        div().size_full().child(
+            div()
+                .id("log-pane")
+                .size_full()
+                .overflow_y_scroll()
+                .p_3()
+                .child(content),
+        )
     }
 }
 

@@ -140,7 +140,7 @@ fn stem(file_name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collection::metadata::{Rating, Status};
+    use crate::logs::metadata::{Rating, Status};
 
     /// Parses `frontmatter` between fences with a `body` line after, as `logs/test.md`.
     fn parse(frontmatter: &str) -> Log {

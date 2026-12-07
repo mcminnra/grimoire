@@ -1,6 +1,6 @@
 use gpui_kit::Hsla;
 
-use crate::collection::{Rating, Status};
+use crate::logs::{Rating, Status};
 use crate::theme::{ARCANE_300, GOLD_300, color};
 
 // TODO(human): Add Documentation

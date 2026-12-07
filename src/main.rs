@@ -1,23 +1,19 @@
 mod atomic_write;
-mod collection;
 mod error;
+mod logs;
 mod settings;
-mod stats;
-mod store;
 #[cfg(test)]
 mod test_util;
 mod theme;
 mod ui;
-mod watcher;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
     AppContext, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions, px, size,
 };
 
-use collection::LogStore;
+use logs::{LogStore, Logs, start_watcher};
 use settings::Settings;
-use store::Logs;
 use ui::{Save, Shell};
 
 actions!(grimoire, [Quit]);
@@ -60,7 +56,7 @@ fn main() {
 
             let logs = cx.new(|_| Logs::new(store));
             // TODO: Recover from a failed watch more gracefully. For now the store would drift from disk unnoticed, so we hard fail on it.
-            if let Err(e) = watcher::start(&logs, &settings.logs_dir, cx) {
+            if let Err(e) = start_watcher(&logs, &settings.logs_dir, cx) {
                 panic!("failed to watch {}: {e}", settings.logs_dir.display());
             }
 

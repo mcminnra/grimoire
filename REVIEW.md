@@ -1,19 +1,17 @@
 # Review
 
 - [ ] src/atomic_write.rs
-- [ ] src/collection.rs
-- [ ] src/collection/dir.rs
-- [ ] src/collection/error.rs
-- [ ] src/collection/frontmatter.rs
-- [ ] src/collection/log.rs
-- [ ] src/collection/metadata.rs
-- [ ] src/collection/store.rs
-- [ ] src/collection/watch.rs
+- [ ] src/logs.rs
+- [ ] src/logs/dir.rs
+- [ ] src/logs/error.rs
+- [ ] src/logs/frontmatter.rs
+- [ ] src/logs/log.rs
+- [ ] src/logs/metadata.rs
+- [ ] src/logs/store.rs
+- [ ] src/logs/watch.rs
 - [ ] src/error.rs
 - [ ] src/main.rs (In-progress)
 - [x] src.settings.rs
-- [ ] src/stats.rs
-- [ ] src/store.rs
 - [ ] src/test_util.rs
 - [ ] src/theme.rs
 - [ ] src/theme/palette.rs
@@ -24,4 +22,3 @@
 - [ ] src/ui/log_edit.rs
 - [ ] src/ui/shell.rs
 - [ ] src/ui/stats.rs
-- [ ] src/watcher.rs

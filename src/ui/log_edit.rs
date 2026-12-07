@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::error::AppError;
-use crate::store::{LogEvent, Logs};
+use crate::logs::{LogEvent, Logs};
 use crate::theme::{BONE_300, EMBER_100, EMBER_900, color};
 
 actions!(grimoire, [Save]);
@@ -85,7 +85,8 @@ impl LogEdit {
     // TODO(human): Add Documentation
     fn read_disk(&mut self, cx: &mut Context<Self>) -> Result<OnDisk, AppError> {
         let file_name = self.file_name.clone();
-        self.logs.update(cx, |logs, cx| logs.reload(&file_name, cx))?;
+        self.logs
+            .update(cx, |logs, cx| logs.reload(&file_name, cx))?;
         Ok(match self.logs.read(cx).store().get(&file_name) {
             None => OnDisk::Gone,
             Some(log) => match &log.source {
@@ -153,10 +154,9 @@ impl LogEdit {
         let source = self.textarea.read(cx).value().to_string();
         let file_name = self.file_name.clone();
         let expected = self.loaded.clone();
-        match self
-            .logs
-            .update(cx, |logs, cx| logs.save(&file_name, source.clone(), &expected, cx))
-        {
+        match self.logs.update(cx, |logs, cx| {
+            logs.save(&file_name, source.clone(), &expected, cx)
+        }) {
             Ok(()) => {
                 self.loaded = source;
                 cx.emit(LogEditEvent::Close);
@@ -192,7 +192,12 @@ impl LogEdit {
 
 impl Render for LogEdit {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notice = |text: String| div().text_color(color(BONE_300)).child(text).into_any_element();
+        let notice = |text: String| {
+            div()
+                .text_color(color(BONE_300))
+                .child(text)
+                .into_any_element()
+        };
         let body = match self.phase {
             Phase::Ready => Textarea::new(&self.textarea)
                 .flex_1()
