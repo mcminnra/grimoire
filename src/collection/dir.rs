@@ -8,21 +8,6 @@ use std::path::{Path, PathBuf};
 use super::log::Log;
 use crate::error::AppError;
 
-// TODO: This should exist in settings once that feature exists
-const GAME_LOG_DIR: &str = "tank/sync/logs/games";
-
-// TODO: eventually we'll want this function to read settings, but for now it's hardcoded path
-/// Returns the game log directory under the user's home directory.
-///
-/// # Errors
-///
-/// - [`AppError::Io`] if the home directory is unknown.
-pub fn log_dir() -> Result<PathBuf, AppError> {
-    let home =
-        std::env::home_dir().ok_or_else(|| AppError::Io("home directory not found".into()))?;
-    Ok(home.join(GAME_LOG_DIR))
-}
-
 /// Returns whether `path` names a log file, meaning it has a `.md` extension in any case.
 ///
 /// Only looks at the path, never the filesystem, so the watcher can also check a path that was just deleted. The loader and the watcher both use this so they agree on what a log is.

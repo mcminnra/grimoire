@@ -10,7 +10,6 @@ mod metadata;
 mod store;
 mod watch;
 
-pub use dir::log_dir;
 pub use error::LogError;
 pub use log::Log;
 pub use metadata::{Rating, Status};

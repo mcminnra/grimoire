@@ -10,7 +10,8 @@
 - [ ] src/collection/store.rs
 - [ ] src/collection/watch.rs
 - [ ] src/error.rs
-- [ ] src/main.rs
+- [ ] src/main.rs (In-progress)
+- [x] src.settings.rs
 - [ ] src/stats.rs
 - [ ] src/store.rs
 - [ ] src/test_util.rs
