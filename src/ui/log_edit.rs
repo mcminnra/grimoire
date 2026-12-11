@@ -87,16 +87,13 @@ impl LogEdit {
         let file_name = self.file_name.clone();
         self.logs
             .update(cx, |logs, cx| logs.reload(&file_name, cx))?;
-        Ok(match self.logs.read(cx).store().get(&file_name) {
+        let store = self.logs.read(cx).store();
+        if let Some(error) = store.unreadable(&file_name) {
+            return Ok(OnDisk::Unreadable(error.to_string()));
+        }
+        Ok(match store.get(&file_name) {
             None => OnDisk::Gone,
-            Some(log) => match &log.source {
-                Some(source) => OnDisk::Source(source.clone()),
-                None => OnDisk::Unreadable(
-                    log.error
-                        .as_ref()
-                        .map_or_else(|| "could not read file".to_owned(), ToString::to_string),
-                ),
-            },
+            Some(log) => OnDisk::Source(log.source.clone()),
         })
     }
 

@@ -6,7 +6,7 @@ use gpui_kit::{
     App, ClickEvent, FontWeight, Hsla, IntoElement, ParentElement, Styled, Window, div, relative,
 };
 
-use super::display::{rating_color, status_color, status_label};
+use super::display::{log_title, rating_color, status_color, status_label};
 use crate::logs::Log;
 use crate::theme::{ARCANE_800, BONE_100, BONE_300, color};
 
@@ -15,7 +15,10 @@ pub fn render(
     log: &Log,
     on_edit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let details = &log.metadata.details;
+    let metadata = log.metadata();
+    let details = metadata
+        .map(|metadata| metadata.details.clone())
+        .unwrap_or_default();
     let rows: Vec<(&str, String, Option<Hsla>)> = [
         details.status.map(|status| {
             (
@@ -55,7 +58,13 @@ pub fn render(
     .into_iter()
     .flatten()
     .collect();
-    let tags = log.metadata.tags.clone().unwrap_or_default();
+    let text = match &log.content {
+        Ok(content) => &content.body,
+        Err(_) => &log.source,
+    };
+    let tags = metadata
+        .and_then(|metadata| metadata.tags.clone())
+        .unwrap_or_default();
 
     v_flex()
         .child(
@@ -68,7 +77,7 @@ pub fn render(
                     div()
                         .text_3xl()
                         .font_weight(FontWeight::BOLD)
-                        .child(log.metadata.title.clone()),
+                        .child(log_title(log).to_owned()),
                 )
                 .child(
                     Button::new("edit-log")
@@ -116,6 +125,6 @@ pub fn render(
             div()
                 .line_height(relative(1.625))
                 .text_color(color(BONE_100))
-                .child(log.body.clone()),
+                .child(text.clone()),
         )
 }

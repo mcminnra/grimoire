@@ -7,7 +7,7 @@ use gpui_kit::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
-use super::display::{rating_color, status_color, status_label};
+use super::display::{log_title, rating_color, status_color, status_label};
 use super::log_detail;
 use super::log_edit::{LogEdit, LogEditEvent};
 use crate::logs::{Log, Logs, Rating, Status};
@@ -23,11 +23,12 @@ struct Row {
 
 impl From<&Log> for Row {
     fn from(log: &Log) -> Self {
+        let details = log.metadata().map(|metadata| &metadata.details);
         Self {
             file_name: log.file_name().to_owned(),
-            title: log.metadata.title.clone(),
-            status: log.metadata.details.status,
-            rating: log.metadata.details.rating,
+            title: log_title(log).to_owned(),
+            status: details.and_then(|details| details.status),
+            rating: details.and_then(|details| details.rating),
         }
     }
 }
@@ -195,8 +196,8 @@ impl GamesPage {
             .store()
             .logs()
             .values()
-            .filter(|log| self.filter.matches(log.metadata.details.status))
             .map(Row::from)
+            .filter(|row| self.filter.matches(row.status))
             .collect();
         // NOTE: approximates the old `localeCompare` with `sensitivity: "base"`
         rows.sort_by_cached_key(|row| row.title.to_lowercase());
@@ -290,7 +291,7 @@ impl GamesPage {
                         .child("Failed logs"),
                 )
                 .children(logs.logs().values().filter_map(|log| {
-                    let error = log.error.as_ref()?;
+                    let error = log.content.as_ref().err()?;
                     Some(
                         v_flex()
                             .mb_4()
@@ -340,7 +341,7 @@ impl Render for GamesPage {
             .store()
             .logs()
             .values()
-            .filter(|log| log.error.is_some())
+            .filter(|log| log.content.is_err())
             .count();
         v_flex()
             .size_full()

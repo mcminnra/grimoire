@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
+// TODO(human): Update stale documentation
 /// Writes `contents` to `path` through a temp file in the same directory, so readers see the old file or the new one, never half of one.
 ///
 /// The temp file is `.<name>.tmp`, which the log directory's `is_log_file` filter rejects, so the loader and watcher skip it. It's synced to disk, given the original's permissions, then renamed over the original. On failure the temp file is removed and the original is untouched.

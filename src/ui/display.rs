@@ -1,7 +1,14 @@
 use gpui_kit::Hsla;
 
-use crate::logs::{Rating, Status};
+use crate::logs::{Log, Rating, Status};
 use crate::theme::{ARCANE_300, GOLD_300, color};
+
+// TODO(human): Add Documentation
+pub fn log_title(log: &Log) -> &str {
+    log.metadata()
+        .and_then(|metadata| metadata.title.as_deref())
+        .unwrap_or_else(|| log.file_name())
+}
 
 // TODO(human): Add Documentation
 pub fn status_label(status: Status) -> &'static str {
@@ -44,4 +51,34 @@ pub fn rating_value_color(value: u8) -> Hsla {
         4 => 0x85E62C,
         _ => 0x209C05,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::fresh_dir;
+    use std::fs;
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn log_title_is_the_file_name_when_there_is_no_title() {
+        let path = fresh_dir("log-title-none").join("a.md");
+        for frontmatter in ["", "tags: [a]\n", "title: null\n", "title: [a]\n"] {
+            fs::write(&path, format!("---\n{frontmatter}---\n")).unwrap();
+            let log = Log::load(path.clone()).unwrap();
+            assert!(log.content.is_ok(), "{frontmatter:?}");
+            assert_eq!(log_title(&log), "a.md", "{frontmatter:?}");
+        }
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn log_title_is_the_file_name_when_frontmatter_is_broken() {
+        let path = fresh_dir("log-title-broken").join("a.md");
+        fs::write(&path, "no fence").unwrap();
+        let log = Log::load(path).unwrap();
+        assert_eq!(log_title(&log), "a.md");
+        let log = log.with_source("---\ntitle: A\n---\n".into());
+        assert_eq!(log_title(&log), "A");
+    }
 }

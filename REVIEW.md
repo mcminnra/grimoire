@@ -2,11 +2,9 @@
 
 - [ ] src/atomic_write.rs
 - [ ] src/logs.rs
-- [ ] src/logs/dir.rs
 - [ ] src/logs/error.rs
 - [ ] src/logs/frontmatter.rs
-- [ ] src/logs/log.rs
-- [ ] src/logs/metadata.rs
+- [ ] src/logs/log.rs (In-progress)
 - [ ] src/logs/store.rs
 - [ ] src/logs/watch.rs
 - [ ] src/error.rs
