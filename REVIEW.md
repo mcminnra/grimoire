@@ -14,6 +14,7 @@
 - [ ] src/theme.rs
 - [ ] src/theme/palette.rs
 - [ ] src/ui.rs
+- [ ] src/ui/create_log.rs
 - [ ] src/ui/display.rs
 - [ ] src/ui/games.rs
 - [ ] src/ui/log_detail.rs

@@ -2,14 +2,14 @@
 //! The in-memory set of logs, kept in step with the log directory.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, EventEmitter};
 
 use super::error::LoadLogError;
-use super::log::Log;
+use super::log::{Log, slugify};
 use super::watch::LogWatcher;
 use crate::atomic_write::write_atomic;
 use crate::error::AppError;
@@ -194,6 +194,70 @@ impl LogStore {
         *log = parsed;
         Ok(log)
     }
+
+    // TODO(human): Add Documentation
+    pub fn create(&mut self, title: &str) -> Result<&Log, AppError> {
+        let title = title.trim();
+        let slug = slugify(title);
+        if slug.is_empty() {
+            return Err(AppError::InvalidTitle(title.to_owned()));
+        }
+        self.ensure_dir()?;
+        let file_name = format!("{slug}.md");
+        let path = self.dir.join(&file_name);
+        if self.logs.contains_key(&file_name) || self.unreadable.contains_key(&path) {
+            return Err(AppError::AlreadyExists(file_name));
+        }
+
+        let source = scaffold(title);
+        // NOTE: create_new also catches case-insensitive collisions the store can't see, e.g. Okami.md on APFS
+        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(AppError::AlreadyExists(file_name));
+            }
+            Err(e) => return Err(AppError::Io(format!("{}: {e}", path.display()))),
+        };
+        if let Err(e) = file
+            .write_all(source.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            if let Err(remove) = fs::remove_file(&path) {
+                eprintln!("failed to remove partial log {}: {remove}", path.display());
+            }
+            return Err(AppError::Io(format!("{}: {e}", path.display())));
+        }
+
+        let log = Log::load(path.clone()).map_err(|e| AppError::Io(e.to_string()))?;
+        Ok(self.logs.entry(file_name).insert_entry(log).into_mut())
+    }
+}
+
+// TODO(human): Add Documentation
+fn scaffold(title: &str) -> String {
+    // NOTE: a JSON string is a valid YAML double-quoted scalar, so this escapes colons and quotes in titles
+    let title = serde_json::to_string(title).expect("serializing a str can't fail");
+    format!(
+        "---
+title: {title}
+tags:
+
+log:
+  status: backlog
+  rating:
+  played_platform:
+  started:
+  finished:
+  achievement_percent:
+  hours_played:
+  revisit:
+
+provider_ids:
+  steam:
+  igdb:
+---
+"
+    )
 }
 
 // TODO(human): Add Documentation
@@ -255,6 +319,14 @@ impl Logs {
     }
 
     // TODO(human): Add Documentation
+    pub fn create(&mut self, title: &str, cx: &mut Context<Self>) -> Result<String, AppError> {
+        let file_name = self.store.create(title)?.file_name().to_owned();
+        cx.emit(LogEvent::Changed(file_name.clone()));
+        cx.notify();
+        Ok(file_name)
+    }
+
+    // TODO(human): Add Documentation
     pub fn report(&mut self, error: AppError, cx: &mut Context<Self>) {
         eprintln!("{error}");
         cx.emit(LogEvent::Error(error));
@@ -264,6 +336,7 @@ impl Logs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logs::Status;
     use crate::logs::error::ParseLogError;
     use crate::test_util::fresh_dir;
 
@@ -653,6 +726,93 @@ mod tests {
                 .as_deref(),
             Some("A")
         );
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_writes_a_backlog_scaffold_named_after_the_title() {
+        let dir = fresh_dir("create");
+        let mut store = LogStore::load(&dir).unwrap();
+
+        let log = store.create("  Ōkami: \"HD\" Edition ").unwrap();
+        assert_eq!(log.file_name(), "okami-hd-edition.md");
+        let meta = log.metadata().unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Ōkami: \"HD\" Edition"));
+        assert_eq!(meta.details.status, Some(Status::Backlog));
+        assert_eq!(meta.details.rating, None);
+        assert_eq!(meta.tags, None);
+
+        let on_disk = fs::read_to_string(dir.join("okami-hd-edition.md")).unwrap();
+        assert_eq!(on_disk, log.source);
+        assert!(store.get("okami-hd-edition.md").is_some());
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_then_reload_is_unchanged() {
+        let dir = fresh_dir("create-reload");
+        let mut store = LogStore::load(&dir).unwrap();
+        store.create("Hades").unwrap();
+        assert_eq!(store.reload("hades.md").unwrap(), Reload::Unchanged);
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_with_an_existing_slug_is_rejected_and_writes_nothing() {
+        let (mut store, path) = store_with("create-exists", "hades.md", "---\ntitle: Mine\n---\n");
+
+        let error = store.create("HADES!").unwrap_err();
+        assert_eq!(error, AppError::AlreadyExists("hades.md".into()));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "---\ntitle: Mine\n---\n"
+        );
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_over_a_file_the_store_does_not_know_is_rejected() {
+        let dir = fresh_dir("create-exists-on-disk");
+        let mut store = LogStore::load(&dir).unwrap();
+        fs::write(dir.join("hades.md"), "written elsewhere").unwrap();
+
+        let error = store.create("Hades").unwrap_err();
+        assert_eq!(error, AppError::AlreadyExists("hades.md".into()));
+        assert_eq!(
+            fs::read_to_string(dir.join("hades.md")).unwrap(),
+            "written elsewhere"
+        );
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_with_an_unsluggable_title_is_invalid() {
+        let dir = fresh_dir("create-invalid");
+        let mut store = LogStore::load(&dir).unwrap();
+
+        for title in ["", "   ", "?!"] {
+            let error = store.create(title).unwrap_err();
+            assert_eq!(
+                error,
+                AppError::InvalidTitle(title.trim().into()),
+                "{title:?}"
+            );
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn create_with_the_dir_gone_is_log_dir_missing() {
+        let dir = fresh_dir("create-dir-gone");
+        let mut store = LogStore::load(&dir).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(
+            store.create("Hades").unwrap_err(),
+            AppError::LogDirMissing(dir.clone())
+        );
+        assert!(!dir.exists());
     }
 
     #[test]

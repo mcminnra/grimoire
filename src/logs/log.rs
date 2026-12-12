@@ -200,6 +200,26 @@ fn validate_file_name(path: &Path) -> Result<&str, LoadLogError> {
         .ok_or_else(|| LoadLogError::NonUtf8Name(path.to_owned()))
 }
 
+/// Returns a file slug from a title
+pub(super) fn slugify(title: &str) -> String {
+    let mut slug = String::new();
+
+    for ch in deunicode::deunicode(title).chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if ch == '\'' {
+            continue;
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    if slug.ends_with('-') {
+        slug.pop();
+    }
+
+    slug
+}
+
 // -- REVIEW STOPPED HERE --
 
 #[cfg(test)]
@@ -511,5 +531,41 @@ provider_ids:
         for fm in ["title: [unclosed\n", "title: Foo\n  bad: indent\n", "- a\n"] {
             println!("---- {fm:?}\n{:?}\n", parse(fm).content);
         }
+    }
+
+    #[test]
+    fn slugify_lowercases_and_joins_words_with_dashes() {
+        assert_eq!(slugify("Hollow Knight"), "hollow-knight");
+        assert_eq!(slugify("007 First Light"), "007-first-light");
+    }
+
+    #[test]
+    fn slugify_collapses_punctuation_and_trims_dashes() {
+        assert_eq!(
+            slugify("  World of Warcraft: Midnight!! "),
+            "world-of-warcraft-midnight"
+        );
+        assert_eq!(
+            slugify("Half-Life 2 -- Episode One"),
+            "half-life-2-episode-one"
+        );
+    }
+
+    #[test]
+    fn slugify_drops_apostrophes() {
+        assert_eq!(slugify("Assassin's Creed"), "assassins-creed");
+        assert_eq!(slugify("Baldur\u{2019}s Gate 3"), "baldurs-gate-3");
+    }
+
+    #[test]
+    fn slugify_transliterates_non_ascii() {
+        assert_eq!(slugify("Ōkami"), "okami");
+        assert_eq!(slugify("Pokémon Café"), "pokemon-cafe");
+    }
+
+    #[test]
+    fn slugify_of_only_punctuation_is_empty() {
+        assert_eq!(slugify(""), "");
+        assert_eq!(slugify(" !?- "), "");
     }
 }

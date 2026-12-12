@@ -1,12 +1,18 @@
+use std::cell::Cell;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
-use gpui_kit::component::{IndexPath, Sizable, h_flex, v_flex};
+use gpui_kit::component::{IndexPath, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
+use super::create_log::CreateLog;
 use super::display::{log_title, rating_color, status_color, status_label};
 use super::log_detail;
 use super::log_edit::{LogEdit, LogEditEvent};
@@ -217,6 +223,46 @@ impl GamesPage {
         cx.notify();
     }
 
+    // TODO(human): Add Documentation
+    fn select(&mut self, file_name: String, cx: &mut Context<Self>) {
+        self.selected = Some(file_name);
+        self.pane = Pane::Detail;
+        self.refresh_rows(cx);
+    }
+
+    // TODO(human): Add Documentation
+    fn open_create_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| CreateLog::new(self.logs.clone(), window, cx));
+        let page = cx.entity().downgrade();
+        let initial_focus = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                form.update(cx, |form, cx| form.focus(window, cx));
+            }
+            let (form_ok, page) = (form.clone(), page.clone());
+            dialog
+                .title("Create log")
+                .child(form.clone())
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|button| button.ghost().label("Cancel")))
+                        .child(
+                            DialogAction::new()
+                                .child(Button::new("create-log").primary().label("Create")),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let Some(file_name) = form_ok.update(cx, |form, cx| form.submit(cx)) else {
+                        return false;
+                    };
+                    if let Err(e) = page.update(cx, |page, cx| page.select(file_name, cx)) {
+                        eprintln!("failed to select the new log: {e}");
+                    }
+                    true
+                })
+        });
+    }
+
     fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file_name) = self.selected.clone() else {
             return;
@@ -234,6 +280,7 @@ impl GamesPage {
         cx.notify();
     }
 
+    // TODO(human): Add Documentation
     fn render_toolbar(&self, failed: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.table.read(cx).delegate().rows.len();
         let filter = h_flex()
@@ -270,11 +317,16 @@ impl GamesPage {
                     .child(Select::new(&self.filter_select).xsmall()),
             );
         // NOTE: mirrors the pane row's two equal columns so the filter lines up with the table
-        h_flex()
-            .w_full()
-            .gap_3()
-            .child(filter)
-            .child(div().flex_1().min_w_0())
+        h_flex().w_full().gap_3().child(filter).child(
+            h_flex().flex_1().min_w_0().justify_end().child(
+                Button::new("open-create-log")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .label("Create log")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_create_log(window, cx))),
+            ),
+        )
     }
 
     fn render_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -17,6 +17,10 @@ pub enum AppError {
     InvalidLog(ParseLogError),
     #[error("{0}")]
     Io(String),
+    #[error("title {0:?} has no letters or numbers to name a file with")]
+    InvalidTitle(String),
+    #[error("a log named {0} already exists")]
+    AlreadyExists(String),
 }
 
 impl From<io::Error> for AppError {

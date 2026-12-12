@@ -1,3 +1,4 @@
+mod create_log;
 mod display;
 mod games;
 mod log_detail;
