@@ -497,6 +497,38 @@ provider_ids:
         );
     }
 
+    // LogDetails
+
+    #[test]
+    fn log_details_rating_try_from_accepts_only_min_to_max() {
+        for value in [Rating::MIN, 3, Rating::MAX] {
+            assert_eq!(Rating::try_from(value).map(Rating::get), Ok(value));
+        }
+        for value in [Rating::MIN - 1, Rating::MAX + 1, u8::MAX] {
+            assert_eq!(Rating::try_from(value), Err(InvalidRating(value)));
+        }
+    }
+
+    #[test]
+    fn log_details_rating_parse_keeps_in_range_integers() {
+        for (yaml, rating) in [("1", 1), ("5", 5)] {
+            let log = parse_ok(&format!("log:\n  rating: {yaml}\n"));
+            assert_eq!(
+                log.metadata().unwrap().details.rating.map(Rating::get),
+                Some(rating),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn log_details_rating_parse_drops_out_of_range_and_decimals() {
+        for yaml in ["0", "6", "-1", "256", "4.5", "4.0", "1e0"] {
+            let log = parse_ok(&format!("log:\n  rating: {yaml}\n"));
+            assert_eq!(log.metadata().unwrap().details.rating, None, "{yaml}");
+        }
+    }
+
     // validate_file_name
 
     #[test]
