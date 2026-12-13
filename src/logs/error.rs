@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-// TODO(human): Add Documentation
+/// Error that prevents a log from loading into Grimoire
 #[derive(Debug, thiserror::Error)]
 pub enum LogLoadError {
     #[error("not a markdown file: {}", .0.display())]
@@ -15,7 +15,9 @@ pub enum LogLoadError {
 }
 
 impl LogLoadError {
-    // TODO(human): Add Documentation
+    /// Returns whether whether a `LogLoadError` is not a log
+    ///
+    /// A markdown with a Non-Utf8 name might be a valid log valid in format, but Grimoire doesn't support it it's file name.
     pub fn is_not_a_log(&self) -> bool {
         match self {
             Self::NotMarkdown(_) | Self::NotAFile(_) => true,
@@ -25,7 +27,7 @@ impl LogLoadError {
     }
 }
 
-// TODO(human): Add Documentation
+/// Error that prevents a log from being parsed into Grimoire's format
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct LogParseError(pub String);

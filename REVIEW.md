@@ -1,10 +1,10 @@
 # Review
 
 - [ ] src/atomic_write.rs
-- [ ] src/logs.rs
-- [ ] src/logs/error.rs
+- [X] src/logs.rs
+- [X] src/logs/error.rs
 - [ ] src/logs/frontmatter.rs
-- [ ] src/logs/log.rs (In-progress)
+- [X] src/logs/log.rs
 - [ ] src/logs/store.rs
 - [ ] src/logs/watch.rs
 - [ ] src/error.rs
