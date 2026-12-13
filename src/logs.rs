@@ -9,7 +9,7 @@ mod log;
 mod store;
 mod watch;
 
-pub use error::ParseLogError;
+pub use error::LogParseError;
 pub use log::{Log, Rating, Status};
 pub use store::{LogEvent, LogStore, Logs};
 pub use watch::start_watcher;

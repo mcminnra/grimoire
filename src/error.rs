@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::logs::ParseLogError;
+use crate::logs::LogParseError;
 
 // TODO(human): Add Documentation
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -14,7 +14,7 @@ pub enum AppError {
     Conflict(String),
     /// A save was rejected because the new source's metadata can't be read. Nothing was written.
     #[error("{0}")]
-    InvalidLog(ParseLogError),
+    InvalidLog(LogParseError),
     #[error("{0}")]
     Io(String),
     #[error("title {0:?} has no letters or numbers to name a file with")]

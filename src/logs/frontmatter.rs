@@ -3,7 +3,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::error::ParseLogError;
+use super::error::LogParseError;
 use super::log::{LogDetails, LogMetadata, ProviderIds};
 
 const DELIMITER: &str = "---";
@@ -17,13 +17,13 @@ const DELIMITER: &str = "---";
 ///
 /// - [`LogError::Parse`] if the opening fence is missing.
 /// - [`LogError::Parse`] if the closing fence is missing.
-pub(super) fn split_frontmatter(source: &str) -> Result<(String, String), ParseLogError> {
+pub(super) fn split_frontmatter(source: &str) -> Result<(String, String), LogParseError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut lines = source.split_inclusive('\n');
 
     let opening = lines.next().unwrap_or_default();
     if opening.trim_end() != DELIMITER {
-        return Err(ParseLogError(
+        return Err(LogParseError(
             "missing frontmatter, file must start with `---`".into(),
         ));
     }
@@ -37,7 +37,7 @@ pub(super) fn split_frontmatter(source: &str) -> Result<(String, String), ParseL
         frontmatter.push_str(line);
     }
 
-    Err(ParseLogError(
+    Err(LogParseError(
         "frontmatter is never closed with `---`".into(),
     ))
 }
@@ -50,7 +50,7 @@ pub(super) fn split_frontmatter(source: &str) -> Result<(String, String), ParseL
 /// # Errors
 ///
 /// - [`LogError::Parse`] if the frontmatter is malformed YAML or isn't a mapping.
-pub(super) fn parse_frontmatter(frontmatter: &str) -> Result<LogMetadata, ParseLogError> {
+pub(super) fn parse_frontmatter(frontmatter: &str) -> Result<LogMetadata, LogParseError> {
     // NOTE: re-adding the `---` fence keeps YAML error line numbers equal to file line numbers
     let yaml = format!("---\n{frontmatter}");
     if let Ok(metadata) = serde_saphyr::from_str::<LogMetadata>(&yaml) {
@@ -59,10 +59,10 @@ pub(super) fn parse_frontmatter(frontmatter: &str) -> Result<LogMetadata, ParseL
 
     // NOTE: the typed parse fails on both bad syntax and bad fields, an untyped parse tells them apart
     let value = serde_saphyr::from_str::<Option<Value>>(&yaml)
-        .map_err(|e| ParseLogError(e.to_string()))?
+        .map_err(|e| LogParseError(e.to_string()))?
         .unwrap_or(Value::Null);
     if !(value.is_object() || value.is_null()) {
-        return Err(ParseLogError("frontmatter must be a mapping".into()));
+        return Err(LogParseError("frontmatter must be a mapping".into()));
     }
     Ok(read_greedy(&value))
 }
@@ -119,8 +119,8 @@ mod tests {
 
     // TODO(human): Update stale documentation
     /// Returns whether `error` is a [`LogError::Parse`] whose message contains `needle`.
-    fn is_parse_error(error: Option<&ParseLogError>, needle: &str) -> bool {
-        matches!(error, Some(ParseLogError(message)) if message.contains(needle))
+    fn is_parse_error(error: Option<&LogParseError>, needle: &str) -> bool {
+        matches!(error, Some(LogParseError(message)) if message.contains(needle))
     }
 
     #[test]

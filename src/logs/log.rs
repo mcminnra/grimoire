@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::error::{LoadLogError, ParseLogError};
+use super::error::{LogLoadError, LogParseError};
 use super::frontmatter::{parse_frontmatter, split_frontmatter};
 
 #[derive(Debug, Clone)]
@@ -15,7 +15,7 @@ pub struct Log {
     file_name: String, // NOTE: This is a log's unique key other systems will pin to. e.g. `007-first-light.md`
     /// Full file contents
     pub source: String,
-    pub content: Result<LogContent, ParseLogError>,
+    pub content: Result<LogContent, LogParseError>,
 }
 
 impl Log {
@@ -23,11 +23,11 @@ impl Log {
     ///
     /// # Errors
     ///
-    /// - [`LoadLogError::NotAFile`] if path is not a file
-    /// - [`LoadLogError::Io`] if path is unable to be read
-    /// - Propigates [`LoadLogError::NotMarkdown`] if file name is missing `.md` extension
-    /// - Propigates [`LoadLogError::NonUtf8Name`] if file name is not valid UTF8
-    pub fn load(path: PathBuf) -> Result<Self, LoadLogError> {
+    /// - [`LogLoadError::NotAFile`] if path is not a file
+    /// - [`LogLoadError::Io`] if path is unable to be read
+    /// - Propigates [`LogLoadError::NotMarkdown`] if file name is missing `.md` extension
+    /// - Propigates [`LogLoadError::NonUtf8Name`] if file name is not valid UTF8
+    pub fn load(path: PathBuf) -> Result<Self, LogLoadError> {
         let file_name = validate_file_name(&path)?.to_owned();
         let read = fs::metadata(&path).and_then(|meta| {
             if meta.is_file() {
@@ -39,8 +39,8 @@ impl Log {
 
         match read {
             Ok(Some(source)) => Ok(Self::from_source(path, file_name, source)),
-            Ok(None) => Err(LoadLogError::NotAFile(path)),
-            Err(source) => Err(LoadLogError::Io { path, source }),
+            Ok(None) => Err(LogLoadError::NotAFile(path)),
+            Err(source) => Err(LogLoadError::Io { path, source }),
         }
     }
 
@@ -186,18 +186,18 @@ pub struct ProviderIds {
 ///
 /// # Errors
 ///
-/// - [LoadLogError::NotMarkdown] if file name is missing `.md` extension
-/// - [LoadLogError::NonUtf8Name] if file name is not valid UTF8
-fn validate_file_name(path: &Path) -> Result<&str, LoadLogError> {
+/// - [LogLoadError::NotMarkdown] if file name is missing `.md` extension
+/// - [LogLoadError::NonUtf8Name] if file name is not valid UTF8
+fn validate_file_name(path: &Path) -> Result<&str, LogLoadError> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
     {
-        return Err(LoadLogError::NotMarkdown(path.to_owned()));
+        return Err(LogLoadError::NotMarkdown(path.to_owned()));
     }
     path.file_name()
         .and_then(OsStr::to_str)
-        .ok_or_else(|| LoadLogError::NonUtf8Name(path.to_owned()))
+        .ok_or_else(|| LogLoadError::NonUtf8Name(path.to_owned()))
 }
 
 /// Returns a file slug from a title
@@ -220,36 +220,75 @@ pub(super) fn slugify(title: &str) -> String {
     slug
 }
 
-// -- REVIEW STOPPED HERE --
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::fresh_dir;
     use std::io;
 
-    /// Parses `frontmatter` between fences with a `body` line after, as `logs/test.md`.
+    // Helpers
+
+    /// Creates dummy log with supplied `frontmatter`.
     fn parse(frontmatter: &str) -> Log {
         let source = format!("---\n{frontmatter}---\nbody");
         Log::from_source("logs/test.md".into(), "test.md".into(), source)
     }
 
-    // TODO(human): Update stale documentation
-    /// Returns whether `error` is a [`LogError::Parse`] whose message contains `needle`.
-    fn is_parse_error(error: Option<&ParseLogError>, needle: &str) -> bool {
-        matches!(error, Some(ParseLogError(message)) if message.contains(needle))
-    }
-
-    /// Parses `frontmatter` and asserts it loaded without an error.
-    fn parse_clean(frontmatter: &str) -> Log {
+    /// Creates dummy log with supplied `frontmatter` and asserts it loaded without an error.
+    fn parse_ok(frontmatter: &str) -> Log {
         let log = parse(frontmatter);
         assert!(log.content.is_ok(), "{frontmatter:?}: {:?}", log.content);
         log
     }
 
+    /// Returns whether `error` is a [`LogError::Parse`] whose message contains `check_message`.
+    fn is_parse_error(error: Option<&LogParseError>, check_message: &str) -> bool {
+        matches!(error, Some(LogParseError(message)) if message.contains(check_message))
+    }
+
+    // Log loading
+
     #[test]
-    fn parses_full_log() {
-        let log = parse_clean(
+    fn log_load_with_source_keeps_the_path_and_reparses() {
+        let log = parse("title: Old\n").with_source("---\ntitle: New\n---\n".into());
+        assert_eq!(log.path(), Path::new("logs/test.md"));
+        assert_eq!(log.file_name(), "test.md");
+        assert_eq!(log.metadata().unwrap().title.as_deref(), Some("New"));
+    }
+
+    #[test]
+    fn log_load_error_load_of_a_missing_file_is_an_io_error() {
+        let error = Log::load("/nonexistent/grimoire/a.md".into()).unwrap_err();
+        assert!(
+            matches!(&error, LogLoadError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound),
+            "{error:?}"
+        );
+        assert!(error.is_not_a_log());
+    }
+
+    #[test]
+    fn log_load_error_load_of_non_utf8_contents_is_an_io_error() {
+        let path = fresh_dir("log-non-utf8-contents").join("a.md");
+        fs::write(&path, b"\xff").unwrap();
+        let error = Log::load(path).unwrap_err();
+        assert!(matches!(error, LogLoadError::Io { .. }), "{error:?}");
+        assert!(!error.is_not_a_log());
+    }
+
+    #[test]
+    fn log_load_error_load_of_a_directory_is_not_a_file() {
+        let path = fresh_dir("log-directory").join("dir.md");
+        fs::create_dir(&path).unwrap();
+        let error = Log::load(path).unwrap_err();
+        assert!(matches!(error, LogLoadError::NotAFile(_)), "{error:?}");
+        assert!(error.is_not_a_log());
+    }
+
+    // Log parsing
+
+    #[test]
+    fn log_parse_full() {
+        let log = parse_ok(
             r#"title: 'World of Warcraft: Midnight'
 tags: [mmo, blizzard]
 log:
@@ -285,14 +324,21 @@ provider_ids:
     }
 
     #[test]
-    fn nulls_and_unknown_keys_are_fine() {
-        let log = parse_clean("title: Foo\ntags: null\ncover: null\nlog:\n  rating: null\n");
+    fn log_parse_nulls_are_fine() {
+        let log = parse_ok("title: Foo\ntags: null\ncover: null\nlog:\n  rating: null\n");
         assert_eq!(log.metadata().unwrap().tags, None);
         assert_eq!(log.metadata().unwrap().details.rating, None);
     }
 
     #[test]
-    fn valid_logs_keep_exact_scalar_titles() {
+    fn log_parse_missing_keys_are_fine() {
+        let log = parse_ok("title: Foo\ntags:\n\nlog:\n  rating: null\n");
+        assert_eq!(log.metadata().unwrap().tags, None);
+        assert_eq!(log.metadata().unwrap().details.rating, None);
+    }
+
+    #[test]
+    fn log_parse_valid_titles_keep() {
         for (yaml, title) in [
             ("1984", "1984"),
             ("1.50", "1.50"),
@@ -300,7 +346,7 @@ provider_ids:
             ("true", "true"),
         ] {
             assert_eq!(
-                parse_clean(&format!("title: {yaml}\n"))
+                parse_ok(&format!("title: {yaml}\n"))
                     .metadata()
                     .unwrap()
                     .title
@@ -311,8 +357,8 @@ provider_ids:
     }
 
     #[test]
-    fn bad_fields_are_dropped_and_good_ones_kept() {
-        let log = parse_clean(
+    fn log_parse_bad_fields_are_dropped_and_good_ones_kept() {
+        let log = parse_ok(
             "title: Foo\nlog:\n  status: beaten\n  rating: 6\n  played_platform: PC\n  hours_played: 12\n",
         );
         let details = &log.metadata().unwrap().details;
@@ -324,10 +370,9 @@ provider_ids:
         assert_eq!(log.content.as_ref().unwrap().body, "body");
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn missing_title_is_none_and_keeps_other_fields() {
-        let log = parse_clean("tags: [a]\nlog:\n  rating: 3\n");
+    fn log_parse_missing_title_is_none_and_keeps_other_fields() {
+        let log = parse_ok("tags: [a]\nlog:\n  rating: 3\n");
         assert_eq!(log.metadata().unwrap().title, None);
         assert_eq!(
             log.metadata().unwrap().tags.as_deref(),
@@ -340,65 +385,57 @@ provider_ids:
         assert_eq!(log.content.as_ref().unwrap().body, "body");
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn empty_frontmatter_has_no_title() {
+    fn log_parse_empty_frontmatter_has_no_title() {
         for frontmatter in ["", "# just a comment\n", "\n\n"] {
-            let log = parse_clean(frontmatter);
+            let log = parse_ok(frontmatter);
             assert_eq!(log.metadata().unwrap().title, None, "{frontmatter:?}");
             assert_eq!(log.content.as_ref().unwrap().body, "body");
         }
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn bad_title_is_none() {
-        assert_eq!(
-            parse_clean("title: [a, b]\n").metadata().unwrap().title,
-            None
-        );
+    fn log_parse_bad_title_is_none() {
+        assert_eq!(parse_ok("title: [a, b]\n").metadata().unwrap().title, None);
     }
 
     #[test]
-    fn non_mapping_block_is_ignored() {
-        let log = parse_clean("title: Foo\nlog: 5\nprovider_ids:\n  steam: 1\n");
+    fn log_parse_non_mapping_block_is_ignored() {
+        let log = parse_ok("title: Foo\nlog: 5\nprovider_ids:\n  steam: 1\n");
         assert_eq!(log.metadata().unwrap().details.rating, None);
         assert_eq!(log.metadata().unwrap().provider_ids.steam, Some(1));
     }
 
     #[test]
-    fn greedy_tags_keep_scalars_and_drop_the_rest() {
-        let log = parse_clean("title: Foo\ntags: [rpg, [nested], 2077]\n");
+    fn log_parse_greedy_tags_keep_scalars_and_drop_the_rest() {
+        let log = parse_ok("title: Foo\ntags: [rpg, [nested], 2077]\n");
         assert_eq!(
             log.metadata().unwrap().tags.as_deref(),
             Some(&["rpg".to_string(), "2077".to_string()][..])
         );
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn malformed_yaml_has_no_body() {
+    fn log_parse_error_malformed_yaml_has_no_body() {
         let log = parse("title: [unclosed\n");
-        let Err(ParseLogError(message)) = &log.content else {
+        let Err(LogParseError(message)) = &log.content else {
             panic!("expected parse error, got {:?}", log.content);
         };
         assert!(message.contains("line 2"), "{message}");
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn non_mapping_frontmatter_is_a_parse_error() {
+    fn log_parse_error_non_mapping_frontmatter() {
         let log = parse("- a\n");
         assert!(
-            matches!(log.content, Err(ParseLogError(_))),
+            matches!(log.content, Err(LogParseError(_))),
             "{:?}",
             log.content
         );
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn missing_fence_has_no_body() {
+    fn log_parse_error_missing_fence_has_no_body() {
         let log = Log::from_source("logs/a.md".into(), "a.md".into(), "title: Foo\n".into());
         assert!(
             is_parse_error(log.content.as_ref().err(), "missing frontmatter"),
@@ -408,9 +445,8 @@ provider_ids:
         assert_eq!(log.source, "title: Foo\n");
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn unclosed_fence_has_no_body() {
+    fn log_parse_error_unclosed_fence_has_no_body() {
         let log = Log::from_source(
             "logs/a.md".into(),
             "a.md".into(),
@@ -423,56 +459,16 @@ provider_ids:
         );
     }
 
-    // TODO(human): Add Documentation
-    #[test]
-    fn load_of_a_missing_file_is_an_io_error() {
-        let error = Log::load("/nonexistent/grimoire/a.md".into()).unwrap_err();
-        assert!(
-            matches!(&error, LoadLogError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound),
-            "{error:?}"
-        );
-        assert!(error.is_not_a_log());
-    }
+    // validate_file_name
 
-    // TODO(human): Add Documentation
     #[test]
-    fn load_of_non_utf8_contents_is_an_io_error() {
-        let path = fresh_dir("log-non-utf8-contents").join("a.md");
-        fs::write(&path, b"\xff").unwrap();
-        let error = Log::load(path).unwrap_err();
-        assert!(matches!(error, LoadLogError::Io { .. }), "{error:?}");
-        assert!(!error.is_not_a_log());
-    }
-
-    // TODO(human): Add Documentation
-    #[test]
-    fn load_of_a_directory_is_not_a_file() {
-        let path = fresh_dir("log-directory").join("dir.md");
-        fs::create_dir(&path).unwrap();
-        let error = Log::load(path).unwrap_err();
-        assert!(matches!(error, LoadLogError::NotAFile(_)), "{error:?}");
-        assert!(error.is_not_a_log());
-    }
-
-    // TODO(human): Add Documentation
-    #[test]
-    fn with_source_keeps_the_path_and_reparses() {
-        let log = parse("title: Old\n").with_source("---\ntitle: New\n---\n".into());
-        assert_eq!(log.path(), Path::new("logs/test.md"));
-        assert_eq!(log.file_name(), "test.md");
-        assert_eq!(log.metadata().unwrap().title.as_deref(), Some("New"));
-    }
-
-    // TODO(human): Add Documentation
-    #[test]
-    fn file_name_is_exact() {
+    fn validate_file_name_file_name_starts_with_numeric() {
         let file_name = validate_file_name(Path::new("logs/007-first-light.md")).unwrap();
         assert_eq!(file_name, "007-first-light.md");
     }
 
-    // TODO(human): Add Documentation
     #[test]
-    fn only_md_names_are_logs() {
+    fn validate_file_name_only_md_names_are_logs() {
         for path in [
             "a.md",
             "A.MD",
@@ -497,41 +493,33 @@ provider_ids:
         ] {
             let error = validate_file_name(Path::new(path)).unwrap_err();
             assert!(
-                matches!(error, LoadLogError::NotMarkdown(_)),
+                matches!(error, LogLoadError::NotMarkdown(_)),
                 "{path}: {error:?}"
             );
         }
     }
 
     // NOTE: unix only since Windows paths can't be built from raw bytes
-    // TODO(human): Add Documentation
     #[cfg(unix)]
     #[test]
-    fn non_utf8_file_name_is_an_error_not_lossy() {
+    fn validate_file_name_non_utf8_file_name_is_an_error() {
         use std::os::unix::ffi::OsStrExt;
         let path = Path::new("logs").join(OsStr::from_bytes(b"\xff.md"));
-        let error = Log::load(path).unwrap_err();
-        assert!(matches!(error, LoadLogError::NonUtf8Name(_)), "{error:?}");
+        let error = validate_file_name(&path).unwrap_err();
+        assert!(matches!(error, LogLoadError::NonUtf8Name(_)), "{error:?}");
         assert!(!error.is_not_a_log());
     }
 
     // NOTE: unix only since Windows paths can't be built from raw bytes
-    // TODO(human): Add Documentation
     #[cfg(unix)]
     #[test]
-    fn non_utf8_directory_is_fine() {
+    fn validate_file_name_non_utf8_directory_is_fine() {
         use std::os::unix::ffi::OsStrExt;
         let path = Path::new(OsStr::from_bytes(b"\xff")).join("a.md");
         assert_eq!(validate_file_name(&path).unwrap(), "a.md");
     }
 
-    #[test]
-    #[ignore = "prints error messages for manual inspection"]
-    fn print_error_messages() {
-        for fm in ["title: [unclosed\n", "title: Foo\n  bad: indent\n", "- a\n"] {
-            println!("---- {fm:?}\n{:?}\n", parse(fm).content);
-        }
-    }
+    // slugify
 
     #[test]
     fn slugify_lowercases_and_joins_words_with_dashes() {

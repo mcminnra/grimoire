@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 // TODO(human): Add Documentation
 #[derive(Debug, thiserror::Error)]
-pub enum LoadLogError {
+pub enum LogLoadError {
     #[error("not a markdown file: {}", .0.display())]
     NotMarkdown(PathBuf),
     #[error("not a regular file: {}", .0.display())]
@@ -14,7 +14,7 @@ pub enum LoadLogError {
     Io { path: PathBuf, source: io::Error },
 }
 
-impl LoadLogError {
+impl LogLoadError {
     // TODO(human): Add Documentation
     pub fn is_not_a_log(&self) -> bool {
         match self {
@@ -28,4 +28,4 @@ impl LoadLogError {
 // TODO(human): Add Documentation
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub struct ParseLogError(pub String);
+pub struct LogParseError(pub String);

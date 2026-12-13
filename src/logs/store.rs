@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, EventEmitter};
 
-use super::error::LoadLogError;
+use super::error::LogLoadError;
 use super::log::{Log, slugify};
 use super::watch::LogWatcher;
 use crate::atomic_write::write_atomic;
@@ -23,7 +23,7 @@ pub struct LogStore {
     /// The log directory, used to resolve keys back to paths.
     dir: PathBuf,
     logs: BTreeMap<String, Log>,
-    unreadable: BTreeMap<PathBuf, LoadLogError>,
+    unreadable: BTreeMap<PathBuf, LogLoadError>,
 }
 
 // TODO(human): Update stale documentation
@@ -83,12 +83,12 @@ impl LogStore {
     }
 
     // TODO(human): Add Documentation
-    pub fn unreadable(&self, file_name: &str) -> Option<&LoadLogError> {
+    pub fn unreadable(&self, file_name: &str) -> Option<&LogLoadError> {
         self.unreadable.get(&self.dir.join(file_name))
     }
 
     // TODO(human): Add Documentation
-    fn track_unreadable(&mut self, path: PathBuf, error: LoadLogError) {
+    fn track_unreadable(&mut self, path: PathBuf, error: LogLoadError) {
         eprintln!("{error}");
         self.unreadable.insert(path, error);
     }
@@ -337,7 +337,7 @@ impl Logs {
 mod tests {
     use super::*;
     use crate::logs::Status;
-    use crate::logs::error::ParseLogError;
+    use crate::logs::error::LogParseError;
     use crate::test_util::fresh_dir;
 
     /// A store loaded from a fresh dir named after `test`, holding one log written to disk.
@@ -358,7 +358,7 @@ mod tests {
         let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
         assert_eq!(keys, ["a.md", "broken.md"]);
         let content = &store.get("broken.md").unwrap().content;
-        assert!(matches!(content, Err(ParseLogError(_))), "{content:?}");
+        assert!(matches!(content, Err(LogParseError(_))), "{content:?}");
     }
 
     // TODO(human): Add Documentation
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(keys, ["a.md"]);
         assert!(matches!(
             store.unreadable.get(&bad),
-            Some(LoadLogError::NonUtf8Name(_))
+            Some(LogLoadError::NonUtf8Name(_))
         ));
     }
 
@@ -421,7 +421,7 @@ mod tests {
         assert!(store.get("bad.md").is_none());
         assert!(matches!(
             store.unreadable("bad.md"),
-            Some(LoadLogError::Io { .. })
+            Some(LogLoadError::Io { .. })
         ));
     }
 
@@ -480,7 +480,7 @@ mod tests {
         ] {
             let error = store.save("invalid.md", source.into(), old).unwrap_err();
             assert!(
-                matches!(error, AppError::InvalidLog(ParseLogError(_))),
+                matches!(error, AppError::InvalidLog(LogParseError(_))),
                 "{source:?}: {error:?}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), old, "{source:?}");
@@ -599,7 +599,7 @@ mod tests {
         );
         assert!(matches!(
             store.unreadable("a.md"),
-            Some(LoadLogError::Io { .. })
+            Some(LogLoadError::Io { .. })
         ));
 
         assert_eq!(store.reload("a.md").unwrap(), Reload::Unchanged);
