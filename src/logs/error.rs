@@ -1,3 +1,5 @@
+//! Log-specific errors
+
 use std::io;
 use std::path::PathBuf;
 

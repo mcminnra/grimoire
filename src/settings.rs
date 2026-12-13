@@ -1,7 +1,8 @@
 //! App Settings
 
-use crate::error::AppError;
 use std::path::PathBuf;
+
+use crate::error::AppError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {

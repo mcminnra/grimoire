@@ -1,10 +1,11 @@
 //! Game Logs
 
-use jiff::civil::Date;
-use serde::Deserialize;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use jiff::civil::Date;
+use serde::Deserialize;
 
 use super::error::{LogLoadError, LogParseError};
 use super::frontmatter::{parse_frontmatter, split_frontmatter};
