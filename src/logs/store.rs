@@ -243,7 +243,7 @@ title: {title}
 tags:
 
 log:
-  status: backlog
+  status: Backlog
   rating:
   played_platform:
   started:
@@ -755,6 +755,7 @@ mod tests {
 
         let on_disk = fs::read_to_string(dir.join("okami-hd-edition.md")).unwrap();
         assert_eq!(on_disk, log.source);
+        assert!(on_disk.contains("\n  status: Backlog\n"), "{on_disk}");
         assert!(store.get("okami-hd-edition.md").is_some());
     }
 
