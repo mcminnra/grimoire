@@ -2,8 +2,6 @@ mod atomic_write;
 mod error;
 mod logs;
 mod settings;
-#[cfg(test)]
-mod test_util;
 mod theme;
 mod ui;
 

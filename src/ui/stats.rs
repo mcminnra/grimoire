@@ -293,12 +293,13 @@ impl Render for StatsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::fresh_dir;
     use std::fs;
+    use tempfile::tempdir;
 
     // TODO(human): Add Documentation
-    fn load_logs(test: &str, files: &[(&str, &str)]) -> Vec<Log> {
-        let dir = fresh_dir(test);
+    fn load_logs(files: &[(&str, &str)]) -> Vec<Log> {
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         files
             .iter()
             .map(|(name, frontmatter)| {
@@ -311,15 +312,12 @@ mod tests {
 
     #[test]
     fn status_counts_follow_status_order_with_none_last() {
-        let logs = load_logs(
-            "stats-status-counts",
-            &[
-                ("a.md", "log:\n  status: mastered\n"),
-                ("b.md", "log:\n  status: backlog\n"),
-                ("c.md", "log:\n  status: backlog\n"),
-                ("d.md", ""),
-            ],
-        );
+        let logs = load_logs(&[
+            ("a.md", "log:\n  status: mastered\n"),
+            ("b.md", "log:\n  status: backlog\n"),
+            ("c.md", "log:\n  status: backlog\n"),
+            ("d.md", ""),
+        ]);
         let counts = status_counts(&logs);
         assert_eq!(counts.len(), Status::ALL.len() + 1);
         assert_eq!(counts[0], (Some(Status::Backlog), 2));
@@ -330,15 +328,12 @@ mod tests {
 
     #[test]
     fn average_rating_by_tag_skips_unrated_and_sorts() {
-        let logs = load_logs(
-            "stats-tag-ratings",
-            &[
-                ("a.md", "tags: [rpg, indie]\nlog:\n  rating: 5\n"),
-                ("b.md", "tags: [rpg]\nlog:\n  rating: 3\n"),
-                ("c.md", "tags: [rpg, rpg]\nlog:\n  rating: 4\n"),
-                ("d.md", "tags: [indie]\n"),
-            ],
-        );
+        let logs = load_logs(&[
+            ("a.md", "tags: [rpg, indie]\nlog:\n  rating: 5\n"),
+            ("b.md", "tags: [rpg]\nlog:\n  rating: 3\n"),
+            ("c.md", "tags: [rpg, rpg]\nlog:\n  rating: 4\n"),
+            ("d.md", "tags: [indie]\n"),
+        ]);
         let ratings = average_rating_by_tag(&logs);
         assert_eq!(
             ratings,
@@ -359,14 +354,11 @@ mod tests {
 
     #[test]
     fn average_rating_ties_break_on_count_then_name() {
-        let logs = load_logs(
-            "stats-tag-ties",
-            &[
-                ("a.md", "tags: [b, a]\nlog:\n  rating: 4\n"),
-                ("b.md", "tags: [c]\nlog:\n  rating: 4\n"),
-                ("c.md", "tags: [c]\nlog:\n  rating: 4\n"),
-            ],
-        );
+        let logs = load_logs(&[
+            ("a.md", "tags: [b, a]\nlog:\n  rating: 4\n"),
+            ("b.md", "tags: [c]\nlog:\n  rating: 4\n"),
+            ("c.md", "tags: [c]\nlog:\n  rating: 4\n"),
+        ]);
         let tags: Vec<_> = average_rating_by_tag(&logs)
             .into_iter()
             .map(|r| r.tag)

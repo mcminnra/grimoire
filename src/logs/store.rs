@@ -338,23 +338,26 @@ mod tests {
     use super::*;
     use crate::logs::Status;
     use crate::logs::error::LogParseError;
-    use crate::test_util::fresh_dir;
+    use tempfile::{TempDir, tempdir};
 
+    // TODO(human): Update stale documentation
     /// A store loaded from a fresh dir named after `test`, holding one log written to disk.
-    fn store_with(test: &str, file_name: &str, source: &str) -> (LogStore, PathBuf) {
-        let dir = fresh_dir(test);
-        let path = dir.join(file_name);
+    fn store_with(file_name: &str, source: &str) -> (TempDir, LogStore, PathBuf) {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join(file_name);
         fs::write(&path, source).unwrap();
-        (LogStore::load(&dir).unwrap(), path)
+        let store = LogStore::load(tmp.path()).unwrap();
+        (tmp, store, path)
     }
 
     #[test]
     fn load_keys_logs_by_file_name() {
-        let dir = fresh_dir("store-load");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         fs::write(dir.join("a.md"), "---\ntitle: A\n---\n").unwrap();
         fs::write(dir.join("broken.md"), "no fence").unwrap();
 
-        let store = LogStore::load(&dir).unwrap();
+        let store = LogStore::load(dir).unwrap();
         let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
         assert_eq!(keys, ["a.md", "broken.md"]);
         let content = &store.get("broken.md").unwrap().content;
@@ -364,7 +367,8 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn load_keeps_only_top_level_md_files() {
-        let dir = fresh_dir("load-filter");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         for name in [
             "b.md",
             "a.md",
@@ -378,7 +382,7 @@ mod tests {
         fs::create_dir(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/c.md"), "---\ntitle: Foo\n---\n").unwrap();
 
-        let store = LogStore::load(&dir).unwrap();
+        let store = LogStore::load(dir).unwrap();
         let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
         assert_eq!(keys, [".hidden.md", "a.md", "b.md"]);
         assert!(store.unreadable.is_empty(), "{:?}", store.unreadable);
@@ -391,7 +395,8 @@ mod tests {
     fn load_tracks_non_utf8_file_names_as_unreadable() {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
-        let dir = fresh_dir("load-non-utf8");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         fs::write(dir.join("a.md"), "---\ntitle: A\n---\n").unwrap();
         let bad = dir.join(OsStr::from_bytes(b"\xff.md"));
         if let Err(e) = fs::write(&bad, "") {
@@ -400,7 +405,7 @@ mod tests {
             return;
         }
 
-        let store = LogStore::load(&dir).unwrap();
+        let store = LogStore::load(dir).unwrap();
         let keys: Vec<_> = store.logs().keys().map(String::as_str).collect();
         assert_eq!(keys, ["a.md"]);
         assert!(matches!(
@@ -412,11 +417,12 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn load_tracks_an_unreadable_file() {
-        let dir = fresh_dir("load-unreadable");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         fs::write(dir.join("a.md"), "---\ntitle: A\n---\n").unwrap();
         fs::write(dir.join("bad.md"), b"\xff").unwrap();
 
-        let store = LogStore::load(&dir).unwrap();
+        let store = LogStore::load(dir).unwrap();
         assert!(store.get("a.md").is_some());
         assert!(store.get("bad.md").is_none());
         assert!(matches!(
@@ -428,14 +434,16 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn load_from_empty_dir_is_empty() {
-        let dir = fresh_dir("load-empty");
-        assert!(LogStore::load(&dir).unwrap().logs().is_empty());
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        assert!(LogStore::load(dir).unwrap().logs().is_empty());
     }
 
     // TODO(human): Add Documentation
     #[test]
     fn load_from_missing_dir_is_log_dir_missing() {
-        let dir = fresh_dir("load-missing").join("nope");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path().join("nope");
         assert_eq!(
             LogStore::load(&dir).unwrap_err(),
             AppError::LogDirMissing(dir)
@@ -445,7 +453,8 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn load_from_a_file_is_io() {
-        let file = fresh_dir("load-file").join("file.md");
+        let tmp = tempdir().unwrap();
+        let file = tmp.path().join("file.md");
         fs::write(&file, "").unwrap();
         let error = LogStore::load(&file).unwrap_err();
         assert!(matches!(error, AppError::Io(_)), "{error:?}");
@@ -453,7 +462,7 @@ mod tests {
 
     #[test]
     fn save_writes_and_reparses() {
-        let (mut store, path) = store_with("store-save", "save.md", "---\ntitle: Old\n---\n");
+        let (_tmp, mut store, path) = store_with("save.md", "---\ntitle: Old\n---\n");
         let source = "---\ntitle: New\n---\nbody";
 
         let log = store
@@ -470,7 +479,7 @@ mod tests {
     #[test]
     fn save_with_unreadable_metadata_is_rejected_and_writes_nothing() {
         let old = "---\ntitle: Old\n---\n";
-        let (mut store, path) = store_with("store-save-invalid", "invalid.md", old);
+        let (_tmp, mut store, path) = store_with("invalid.md", old);
 
         for source in [
             "no fence",
@@ -500,7 +509,7 @@ mod tests {
     #[test]
     fn save_with_bad_field_values_still_writes() {
         let old = "---\ntitle: Old\n---\n";
-        let (mut store, path) = store_with("store-save-bad-fields", "a.md", old);
+        let (_tmp, mut store, path) = store_with("a.md", old);
         let source = "---\ntitle: New\nlog:\n  rating: 6\n---\n";
 
         let log = store.save("a.md", source.into(), old).unwrap();
@@ -511,14 +520,14 @@ mod tests {
 
     #[test]
     fn save_unknown_file_name_is_not_found() {
-        let (mut store, _) = store_with("store-save-unknown", "known.md", "---\ntitle: Foo\n---\n");
+        let (_tmp, mut store, _) = store_with("known.md", "---\ntitle: Foo\n---\n");
         let error = store.save("unknown.md", String::new(), "").unwrap_err();
         assert_eq!(error, AppError::NotFound("unknown.md".into()));
     }
 
     #[test]
     fn reload_picks_up_a_change_on_disk() {
-        let (mut store, path) = store_with("reload-change", "a.md", "---\ntitle: Old\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: Old\n---\n");
         fs::write(&path, "---\ntitle: New\n---\n").unwrap();
 
         assert_eq!(store.reload("a.md").unwrap(), Reload::Changed);
@@ -536,13 +545,13 @@ mod tests {
 
     #[test]
     fn reload_without_a_change_is_unchanged() {
-        let (mut store, _) = store_with("reload-same", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, _) = store_with("a.md", "---\ntitle: A\n---\n");
         assert_eq!(store.reload("a.md").unwrap(), Reload::Unchanged);
     }
 
     #[test]
     fn reload_of_a_deleted_file_removes_it() {
-        let (mut store, path) = store_with("reload-delete", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::remove_file(&path).unwrap();
 
         assert_eq!(store.reload("a.md").unwrap(), Reload::Removed);
@@ -552,7 +561,7 @@ mod tests {
 
     #[test]
     fn reload_of_a_new_file_inserts_it() {
-        let (mut store, path) = store_with("reload-new", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::write(path.with_file_name("b.md"), "---\ntitle: B\n---\n").unwrap();
 
         assert_eq!(store.reload("b.md").unwrap(), Reload::Changed);
@@ -570,7 +579,7 @@ mod tests {
 
     #[test]
     fn reload_of_a_missing_unknown_file_is_unchanged() {
-        let (mut store, _) = store_with("reload-missing", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, _) = store_with("a.md", "---\ntitle: A\n---\n");
         assert_eq!(store.reload("a..b.md").unwrap(), Reload::Unchanged);
         assert!(store.get("a..b.md").is_none());
     }
@@ -581,7 +590,7 @@ mod tests {
     #[test]
     fn reload_of_an_unreadable_file_keeps_the_old_log_and_tracks_it() {
         use std::os::unix::fs::PermissionsExt;
-        let (mut store, path) = store_with("reload-unreadable", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
 
         let reload = store.reload("a.md");
@@ -609,10 +618,11 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn reload_of_a_deleted_unreadable_file_stops_tracking_it() {
-        let dir = fresh_dir("reload-unreadable-deleted");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         let path = dir.join("bad.md");
         fs::write(&path, b"\xff").unwrap();
-        let mut store = LogStore::load(&dir).unwrap();
+        let mut store = LogStore::load(dir).unwrap();
         assert!(store.unreadable("bad.md").is_some());
 
         fs::remove_file(&path).unwrap();
@@ -623,7 +633,7 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn reload_ignores_files_that_are_not_logs() {
-        let (mut store, path) = store_with("reload-not-a-log", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::write(path.with_file_name("notes.txt"), "").unwrap();
         fs::create_dir(path.with_file_name("dir.md")).unwrap();
 
@@ -636,7 +646,7 @@ mod tests {
 
     #[test]
     fn save_with_a_stale_expected_is_a_conflict_and_writes_nothing() {
-        let (mut store, path) = store_with("save-conflict", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::write(&path, "---\ntitle: Edited elsewhere\n---\n").unwrap();
 
         let error = store
@@ -655,7 +665,7 @@ mod tests {
 
     #[test]
     fn save_of_a_deleted_file_is_a_conflict_and_does_not_recreate_it() {
-        let (mut store, path) = store_with("save-deleted", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::remove_file(&path).unwrap();
 
         let error = store
@@ -671,7 +681,7 @@ mod tests {
 
     #[test]
     fn save_leaves_no_temp_file_behind() {
-        let (mut store, path) = store_with("save-no-tmp", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         store
             .save(
                 "a.md",
@@ -692,7 +702,7 @@ mod tests {
     #[test]
     fn save_keeps_the_original_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let (mut store, path) = store_with("save-perms", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
         store
@@ -708,7 +718,7 @@ mod tests {
 
     #[test]
     fn reload_with_the_dir_gone_is_rejected_and_keeps_the_store() {
-        let (mut store, path) = store_with("reload-dir-gone", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         let dir = path.parent().unwrap().to_owned();
         fs::remove_dir_all(&dir).unwrap();
 
@@ -731,8 +741,9 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn create_writes_a_backlog_scaffold_named_after_the_title() {
-        let dir = fresh_dir("create");
-        let mut store = LogStore::load(&dir).unwrap();
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let mut store = LogStore::load(dir).unwrap();
 
         let log = store.create("  Ōkami: \"HD\" Edition ").unwrap();
         assert_eq!(log.file_name(), "okami-hd-edition.md");
@@ -750,8 +761,9 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn create_then_reload_is_unchanged() {
-        let dir = fresh_dir("create-reload");
-        let mut store = LogStore::load(&dir).unwrap();
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let mut store = LogStore::load(dir).unwrap();
         store.create("Hades").unwrap();
         assert_eq!(store.reload("hades.md").unwrap(), Reload::Unchanged);
     }
@@ -759,7 +771,7 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn create_with_an_existing_slug_is_rejected_and_writes_nothing() {
-        let (mut store, path) = store_with("create-exists", "hades.md", "---\ntitle: Mine\n---\n");
+        let (_tmp, mut store, path) = store_with("hades.md", "---\ntitle: Mine\n---\n");
 
         let error = store.create("HADES!").unwrap_err();
         assert_eq!(error, AppError::AlreadyExists("hades.md".into()));
@@ -772,8 +784,9 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn create_over_a_file_the_store_does_not_know_is_rejected() {
-        let dir = fresh_dir("create-exists-on-disk");
-        let mut store = LogStore::load(&dir).unwrap();
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let mut store = LogStore::load(dir).unwrap();
         fs::write(dir.join("hades.md"), "written elsewhere").unwrap();
 
         let error = store.create("Hades").unwrap_err();
@@ -787,8 +800,9 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn create_with_an_unsluggable_title_is_invalid() {
-        let dir = fresh_dir("create-invalid");
-        let mut store = LogStore::load(&dir).unwrap();
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let mut store = LogStore::load(dir).unwrap();
 
         for title in ["", "   ", "?!"] {
             let error = store.create(title).unwrap_err();
@@ -798,26 +812,27 @@ mod tests {
                 "{title:?}"
             );
         }
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
     }
 
     // TODO(human): Add Documentation
     #[test]
     fn create_with_the_dir_gone_is_log_dir_missing() {
-        let dir = fresh_dir("create-dir-gone");
-        let mut store = LogStore::load(&dir).unwrap();
-        fs::remove_dir_all(&dir).unwrap();
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
+        let mut store = LogStore::load(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
 
         assert_eq!(
             store.create("Hades").unwrap_err(),
-            AppError::LogDirMissing(dir.clone())
+            AppError::LogDirMissing(dir.to_path_buf())
         );
         assert!(!dir.exists());
     }
 
     #[test]
     fn save_with_the_dir_gone_is_log_dir_missing_not_a_conflict() {
-        let (mut store, path) = store_with("save-dir-gone", "a.md", "---\ntitle: A\n---\n");
+        let (_tmp, mut store, path) = store_with("a.md", "---\ntitle: A\n---\n");
         let dir = path.parent().unwrap().to_owned();
         fs::remove_dir_all(&dir).unwrap();
 
@@ -828,7 +843,7 @@ mod tests {
                 "---\ntitle: A\n---\n",
             )
             .unwrap_err();
-        assert_eq!(error, AppError::LogDirMissing(dir.clone()));
+        assert_eq!(error, AppError::LogDirMissing(dir.to_path_buf()));
         assert!(!dir.exists());
     }
 }

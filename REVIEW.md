@@ -10,7 +10,6 @@
 - [ ] src/error.rs
 - [ ] src/main.rs (In-progress)
 - [x] src.settings.rs
-- [ ] src/test_util.rs
 - [ ] src/theme.rs
 - [ ] src/theme/palette.rs
 - [ ] src/ui.rs

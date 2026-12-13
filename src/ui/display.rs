@@ -56,13 +56,14 @@ pub fn rating_value_color(value: u8) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::fresh_dir;
     use std::fs;
+    use tempfile::tempdir;
 
     // TODO(human): Add Documentation
     #[test]
     fn log_title_is_the_file_name_when_there_is_no_title() {
-        let path = fresh_dir("log-title-none").join("a.md");
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("a.md");
         for frontmatter in ["", "tags: [a]\n", "title: null\n", "title: [a]\n"] {
             fs::write(&path, format!("---\n{frontmatter}---\n")).unwrap();
             let log = Log::load(path.clone()).unwrap();
@@ -74,7 +75,8 @@ mod tests {
     // TODO(human): Add Documentation
     #[test]
     fn log_title_is_the_file_name_when_frontmatter_is_broken() {
-        let path = fresh_dir("log-title-broken").join("a.md");
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("a.md");
         fs::write(&path, "no fence").unwrap();
         let log = Log::load(path).unwrap();
         assert_eq!(log_title(&log), "a.md");

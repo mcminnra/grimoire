@@ -43,11 +43,12 @@ pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::fresh_dir;
+    use tempfile::tempdir;
 
     #[test]
     fn write_atomic_replaces_a_leftover_temp_file() {
-        let dir = fresh_dir("write-atomic-leftover");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         let path = dir.join("a.md");
         fs::write(&path, "old").unwrap();
         fs::write(dir.join(".a.md.tmp"), "stale leftover from a crash").unwrap();
@@ -59,7 +60,8 @@ mod tests {
 
     #[test]
     fn write_atomic_failure_leaves_the_original_and_no_temp_file() {
-        let dir = fresh_dir("write-atomic-fail");
+        let tmp = tempdir().unwrap();
+        let dir = tmp.path();
         // NOTE: renaming a file over a non-empty directory fails on every platform
         let path = dir.join("a.md");
         fs::create_dir(&path).unwrap();

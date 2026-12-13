@@ -223,8 +223,8 @@ pub(super) fn slugify(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::fresh_dir;
     use std::io;
+    use tempfile::tempdir;
 
     // Helpers
 
@@ -249,6 +249,42 @@ mod tests {
     // Log loading
 
     #[test]
+    fn log_load_reads_and_parses_a_file() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("hollow-knight.md");
+        let source = "---
+title: Hollow Knight
+tags: [metroidvania, team-cherry]
+log:
+  status: completed
+  rating: 5
+  played_platform: Switch
+  started: 2026-01-04
+  finished: 2026-02-15
+  hours_played: 42.5
+---
+
+Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alone is worth the price.
+";
+        fs::write(&path, source).unwrap();
+
+        let log = Log::load(path.clone()).unwrap();
+        assert_eq!(log.path(), path);
+        assert_eq!(log.file_name(), "hollow-knight.md");
+        assert_eq!(log.source, source);
+
+        let meta = log.metadata().unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Hollow Knight"));
+        assert_eq!(meta.details.status, Some(Status::Completed));
+        assert_eq!(meta.details.rating.map(Rating::get), Some(5));
+        assert_eq!(meta.details.finished, Some(jiff::civil::date(2026, 2, 15)));
+        assert_eq!(
+            log.content.as_ref().unwrap().body,
+            "Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alone is worth the price.\n"
+        );
+    }
+
+    #[test]
     fn log_load_with_source_keeps_the_path_and_reparses() {
         let log = parse("title: Old\n").with_source("---\ntitle: New\n---\n".into());
         assert_eq!(log.path(), Path::new("logs/test.md"));
@@ -268,7 +304,8 @@ mod tests {
 
     #[test]
     fn log_load_error_load_of_non_utf8_contents_is_an_io_error() {
-        let path = fresh_dir("log-non-utf8-contents").join("a.md");
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("a.md");
         fs::write(&path, b"\xff").unwrap();
         let error = Log::load(path).unwrap_err();
         assert!(matches!(error, LogLoadError::Io { .. }), "{error:?}");
@@ -277,7 +314,8 @@ mod tests {
 
     #[test]
     fn log_load_error_load_of_a_directory_is_not_a_file() {
-        let path = fresh_dir("log-directory").join("dir.md");
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("dir.md");
         fs::create_dir(&path).unwrap();
         let error = Log::load(path).unwrap_err();
         assert!(matches!(error, LogLoadError::NotAFile(_)), "{error:?}");
