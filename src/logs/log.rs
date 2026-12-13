@@ -112,16 +112,36 @@ pub struct LogDetails {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub enum Status {
     Backlog,
     Playing,
     Played,
     Abandoned,
     Completed,
-    #[serde(rename = "completed+")]
     CompletedPlus,
     Mastered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown status: {0}")]
+pub struct InvalidStatus(String);
+
+impl TryFrom<String> for Status {
+    type Error = InvalidStatus;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.to_ascii_lowercase().as_str() {
+            "backlog" => Ok(Self::Backlog),
+            "playing" => Ok(Self::Playing),
+            "played" => Ok(Self::Played),
+            "abandoned" => Ok(Self::Abandoned),
+            "completed" => Ok(Self::Completed),
+            "completed+" => Ok(Self::CompletedPlus),
+            "mastered" => Ok(Self::Mastered),
+            _ => Err(InvalidStatus(value)),
+        }
+    }
 }
 
 impl Status {
@@ -498,6 +518,37 @@ provider_ids:
     }
 
     // LogDetails
+
+    #[test]
+    fn log_details_status_parse_ignores_case() {
+        for (yaml, status) in [
+            ("completed", Status::Completed),
+            ("Completed", Status::Completed),
+            ("COMPLETED", Status::Completed),
+            ("cOmPleTed", Status::Completed),
+            ("Completed+", Status::CompletedPlus),
+            ("BACKLOG", Status::Backlog),
+            ("Playing", Status::Playing),
+            ("played", Status::Played),
+            ("Abandoned", Status::Abandoned),
+            ("MaStErEd", Status::Mastered),
+        ] {
+            let log = parse_ok(&format!("log:\n  status: {yaml}\n"));
+            assert_eq!(
+                log.metadata().unwrap().details.status,
+                Some(status),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn log_details_status_parse_drops_unknown_values() {
+        for yaml in ["beaten", "completed++", "complete", "1", "''"] {
+            let log = parse_ok(&format!("log:\n  status: {yaml}\n"));
+            assert_eq!(log.metadata().unwrap().details.status, None, "{yaml}");
+        }
+    }
 
     #[test]
     fn log_details_rating_try_from_accepts_only_min_to_max() {
