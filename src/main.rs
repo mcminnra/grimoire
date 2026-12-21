@@ -1,6 +1,5 @@
 // TODO(human): Add Documentation
 mod app;
-mod atomic_write;
 mod logs;
 mod settings;
 mod theme;

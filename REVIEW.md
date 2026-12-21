@@ -3,8 +3,8 @@
 - [ ] src/app.rs
 - [ ] src/app/logs.rs
 - [ ] src/app/watch.rs
-- [ ] src/atomic_write.rs
 - [X] src/logs.rs
+- [ ] src/logs/atomic_write.rs
 - [X] src/logs/error.rs
 - [ ] src/logs/frontmatter.rs
 - [X] src/logs/log.rs

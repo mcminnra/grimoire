@@ -15,7 +15,7 @@ use std::path::Path;
 /// # Errors
 ///
 /// - Propagates any [`io::Error`] from creating, writing, syncing, or renaming the temp file.
-pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+pub(super) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;

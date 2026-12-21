@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::app::{LogEvent, Logs, OnDisk};
-use crate::logs::LogStoreError;
+use crate::logs::{LogStoreError, LogWriteError};
 use crate::theme::{BONE_300, EMBER_100, EMBER_900, color};
 
 actions!(grimoire, [Save]);
@@ -145,7 +145,7 @@ impl LogEdit {
                 cx.emit(LogEditEvent::Close);
             }
             // NOTE: `InvalidSource` lands in `message` with the YAML error, the draft stays so it can be fixed
-            Err(LogStoreError::Conflict(_)) => self.stale = true,
+            Err(LogStoreError::Write(LogWriteError::Conflict(_))) => self.stale = true,
             Err(e) => self.message = Some(e.to_string()),
         }
         cx.notify();

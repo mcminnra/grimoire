@@ -2,13 +2,14 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use super::error::{LogParseError, LogReadError};
+use super::atomic_write::write_atomic;
+use super::error::{LogParseError, LogReadError, LogWriteError};
 use super::frontmatter::{parse_frontmatter, split_frontmatter};
 
 #[derive(Debug)]
@@ -31,16 +32,17 @@ pub enum LogState {
 }
 
 impl Log {
-    // TODO(human): Update stale documentation
+
+    // Read
+
     /// Reads and parses the log at `path`.
-    ///
-    /// I/O failures other than [`io::ErrorKind::NotFound`], including invalid UTF-8 in the file contents, produce a log in [`LogState::Unreadable`]. A parse failure produces a log in [`LogState::Unparseable`].
     ///
     /// # Errors
     ///
     /// - [`LogReadError::NotMarkdown`] if the file name lacks a `.md` extension.
     /// - [`LogReadError::NotAFile`] if `path` points to something other than a regular file.
-    /// - [`LogReadError::Io`] if the file is missing or disappears during the read.
+    /// - [`LogReadError::NotFound`] if unable to find file
+    /// - [`LogReadError::Io`] if some other `io` error happens during read
     pub fn from_path(path: PathBuf) -> Result<Self, LogReadError> {
         if !path
             .extension()
@@ -78,6 +80,73 @@ impl Log {
         Self::from_source(self.path.clone(), source)
     }
 
+    // Write
+
+    /// Creates a new log at `path` with the given `title` and backlog status.
+    ///
+    /// # Errors
+    ///
+    /// - [`LogWriteError::Io`] if `path` already exists or the file can't be created, written, or synced.
+    pub(super) fn create(path: PathBuf, title: &str) -> Result<Self, LogWriteError> {
+        let source = scaffold(title);
+        // NOTE: create_new also catches case-insensitive collisions the store can't see, e.g. Okami.md on APFS
+        let mut file = fs::File::create_new(&path).map_err(|source| LogWriteError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if let Err(error) = file
+            .write_all(source.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            if let Err(remove) = fs::remove_file(&path) {
+                eprintln!("failed to remove partial log {}: {remove}", path.display());
+            }
+            return Err(LogWriteError::Io {
+                path,
+                source: error,
+            });
+        }
+
+        Ok(Self::from_source(path, source))
+    }
+
+    /// Saves `source` and updates the log after checking that the file still matches `expected`.
+    ///
+    /// # Errors
+    ///
+    /// - [`LogWriteError::InvalidSource`] if the frontmatter in `source` can't be parsed.
+    /// - [`LogWriteError::Conflict`] if the file is missing or its contents differ from `expected`.
+    /// - [`LogWriteError::Io`] if the file can't otherwise be read or [`write_atomic`] fails.
+    pub fn save(&mut self, source: String, expected: &str) -> Result<(), LogWriteError> {
+        let parsed = self.with_source(source.clone());
+        if let LogState::Unparseable { error, .. } = parsed.state {
+            return Err(LogWriteError::InvalidSource(error));
+        }
+
+        let with_path = |source| LogWriteError::Io {
+            path: self.path().to_owned(),
+            source,
+        };
+
+        // NOTE: another program can still write between this check and the rename, accepted since editors ignore advisory locks
+        let on_disk = match fs::read_to_string(self.path()) {
+            Ok(on_disk) => on_disk,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(LogWriteError::Conflict(self.file_name().to_owned()));
+            }
+            Err(e) => return Err(with_path(e)),
+        };
+        if on_disk != expected {
+            return Err(LogWriteError::Conflict(self.file_name().to_owned()));
+        }
+
+        write_atomic(self.path(), &source).map_err(with_path)?;
+        *self = parsed;
+        Ok(())
+    }
+
+    // Parse
+
     /// Parses `source` into a log at `path`
     fn from_source(path: PathBuf, source: String) -> Self {
         let content = split_frontmatter(&source).and_then(|(frontmatter, body)| {
@@ -90,6 +159,8 @@ impl Log {
         };
         Self { path, state }
     }
+
+    // Getters
 
     pub fn path(&self) -> &Path {
         &self.path
@@ -118,6 +189,8 @@ impl Log {
     pub fn metadata(&self) -> Option<&LogMetadata> {
         self.content().map(|content| &content.metadata)
     }
+
+    // Helpers
 
     // Checks to see if this log is in the same state as other
     pub(super) fn same_state(&self, other: &Self) -> bool {
@@ -263,24 +336,31 @@ pub struct ProviderIds {
     pub igdb: Option<u64>,
 }
 
-/// Returns a file slug from a title
-pub(super) fn slugify(title: &str) -> String {
-    let mut slug = String::new();
+/// Scaffolds out a new log with given `title`
+fn scaffold(title: &str) -> String {
+    // NOTE: a JSON string is a valid YAML double-quoted scalar, so this escapes colons and quotes in titles
+    let title = serde_json::to_string(title).expect("serializing a str can't fail");
+    format!(
+        "---
+title: {title}
+tags:
 
-    for ch in deunicode::deunicode(title).chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-        } else if ch == '\'' {
-            continue;
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    if slug.ends_with('-') {
-        slug.pop();
-    }
+log:
+  status: Backlog
+  rating:
+  played_platform:
+  started:
+  finished:
+  achievement_percent:
+  hours_played:
+  revisit:
 
-    slug
+provider_ids:
+  steam:
+  igdb:
+---
+"
+    )
 }
 
 #[cfg(test)]
@@ -451,6 +531,62 @@ Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alo
             Err(LogReadError::NotFound(original)) => assert_eq!(original, path),
             Err(error) => panic!("{error}"),
         }
+    }
+
+    #[test]
+    fn create_writes_a_backlog_scaffold_at_the_supplied_path() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("custom.md");
+        let title = "Ōkami: \"HD\" Edition";
+
+        let log = Log::create(path.clone(), title).unwrap();
+
+        assert_eq!(log.path(), path);
+        let meta = log.metadata().unwrap();
+        assert_eq!(meta.title.as_deref(), Some(title));
+        assert_eq!(meta.details.status, Some(Status::Backlog));
+        assert_eq!(meta.details.rating, None);
+        assert_eq!(meta.tags, None);
+
+        let on_disk = fs::read_to_string(path).unwrap();
+        assert_eq!(Some(on_disk.as_str()), log.source());
+        assert!(on_disk.contains("\n  status: Backlog\n"), "{on_disk}");
+    }
+
+    #[test]
+    fn save_repairs_an_unparseable_log() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("a.md");
+        let original = "no frontmatter";
+        fs::write(&path, original).unwrap();
+        let mut log = Log::from_path(path.clone()).unwrap();
+        assert!(matches!(log.state, LogState::Unparseable { .. }));
+
+        let edited = "---\ntitle: A\n---\nbody";
+        log.save(edited.into(), original).unwrap();
+
+        assert_eq!(log.source(), Some(edited));
+        assert_eq!(log.content().unwrap().body, "body");
+        assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    }
+
+    #[test]
+    fn save_preserves_the_log_when_the_disk_check_fails() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("a.md");
+        let original = "---\ntitle: A\n---\n";
+        fs::write(&path, original).unwrap();
+        let mut log = Log::from_path(path.clone()).unwrap();
+        fs::write(&path, b"\xff").unwrap();
+
+        let error = log
+            .save("---\ntitle: B\n---\n".into(), original)
+            .unwrap_err();
+
+        assert!(matches!(error, LogWriteError::Io { path: failed, source }
+            if failed == path && source.kind() == io::ErrorKind::InvalidData));
+        assert_eq!(log.source(), Some(original));
+        assert_eq!(fs::read(path).unwrap(), b"\xff");
     }
 
     // Log parsing
@@ -689,43 +825,5 @@ provider_ids:
             let log = parse_ok(&format!("log:\n  rating: {yaml}\n"));
             assert_eq!(log.metadata().unwrap().details.rating, None, "{yaml}");
         }
-    }
-
-    // slugify
-
-    #[test]
-    fn slugify_lowercases_and_joins_words_with_dashes() {
-        assert_eq!(slugify("Hollow Knight"), "hollow-knight");
-        assert_eq!(slugify("007 First Light"), "007-first-light");
-    }
-
-    #[test]
-    fn slugify_collapses_punctuation_and_trims_dashes() {
-        assert_eq!(
-            slugify("  World of Warcraft: Midnight!! "),
-            "world-of-warcraft-midnight"
-        );
-        assert_eq!(
-            slugify("Half-Life 2 -- Episode One"),
-            "half-life-2-episode-one"
-        );
-    }
-
-    #[test]
-    fn slugify_drops_apostrophes() {
-        assert_eq!(slugify("Assassin's Creed"), "assassins-creed");
-        assert_eq!(slugify("Baldur\u{2019}s Gate 3"), "baldurs-gate-3");
-    }
-
-    #[test]
-    fn slugify_transliterates_non_ascii() {
-        assert_eq!(slugify("Ōkami"), "okami");
-        assert_eq!(slugify("Pokémon Café"), "pokemon-cafe");
-    }
-
-    #[test]
-    fn slugify_of_only_punctuation_is_empty() {
-        assert_eq!(slugify(""), "");
-        assert_eq!(slugify(" !?- "), "");
     }
 }

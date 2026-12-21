@@ -22,6 +22,18 @@ pub enum LogReadError {
 #[error("{0}")]
 pub struct LogParseError(pub String);
 
+/// Error that prevents a log from writing source
+#[derive(Debug, thiserror::Error)]
+pub enum LogWriteError {
+    #[error("{} changed on disk since it was loaded", .0.display())]
+    Conflict(OsString),
+    /// A save was rejected because the new source's metadata can't be parsed. We don't write invalid logs.
+    #[error("{0}")]
+    InvalidSource(#[source] LogParseError),
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
 /// Error from store performing operations on the collection
 #[derive(Debug, thiserror::Error)]
 pub enum LogStoreError {
@@ -29,17 +41,12 @@ pub enum LogStoreError {
     DirectoryMissing(PathBuf),
     #[error("no log named {}", .0.display())]
     NotFound(OsString),
-    #[error("{} changed on disk since it was loaded", .0.display())]
-    Conflict(OsString),
     #[error("a log named {} already exists", .0.display())]
     AlreadyExists(OsString),
     #[error("title {0:?} has no letters or numbers to name a file with")]
     InvalidTitle(String),
-    /// A save was rejected because the new source's metadata can't be read. Nothing was written.
     #[error("{0}")]
-    InvalidSource(#[source] LogParseError),
-    #[error("{0}")]
-    Read(#[from] LogReadError),
+    Write(#[from] LogWriteError),
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
 }

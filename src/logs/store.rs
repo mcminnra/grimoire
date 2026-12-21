@@ -3,13 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use super::error::LogStoreError;
-use super::log::{Log, LogState, slugify};
-use crate::atomic_write::write_atomic;
+use super::error::{LogStoreError, LogWriteError};
+use super::log::Log;
 
 // TODO(human): Update stale documentation
 /// Every log in the log directory, keyed by file name.
@@ -158,30 +157,7 @@ impl LogStore {
             .logs
             .get_mut(file_name)
             .ok_or_else(|| LogStoreError::NotFound(file_name.to_owned()))?;
-        let with_path = |source| LogStoreError::Io {
-            path: log.path().to_owned(),
-            source,
-        };
-
-        let parsed = log.with_source(source.clone());
-        if let LogState::Unparseable { error, .. } = parsed.state {
-            return Err(LogStoreError::InvalidSource(error));
-        }
-
-        // NOTE: another program can still write between this check and the rename, accepted since editors ignore advisory locks
-        let on_disk = match fs::read_to_string(log.path()) {
-            Ok(on_disk) => on_disk,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(LogStoreError::Conflict(file_name.to_owned()));
-            }
-            Err(e) => return Err(with_path(e)),
-        };
-        if on_disk != expected {
-            return Err(LogStoreError::Conflict(file_name.to_owned()));
-        }
-
-        write_atomic(log.path(), &source).map_err(with_path)?;
-        *log = parsed;
+        log.save(source, expected)?;
         Ok(log)
     }
 
@@ -194,66 +170,47 @@ impl LogStore {
         }
         self.ensure_dir()?;
         let file_name = OsString::from(format!("{slug}.md"));
-        let path = self.dir.join(&file_name);
         if self.logs.contains_key(&file_name) {
             return Err(LogStoreError::AlreadyExists(file_name));
         }
 
-        let source = scaffold(title);
-        // NOTE: create_new also catches case-insensitive collisions the store can't see, e.g. Okami.md on APFS
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+        let log = match Log::create(self.dir.join(&file_name), title) {
+            Ok(log) => log,
+            Err(LogWriteError::Io { source, .. })
+                if source.kind() == io::ErrorKind::AlreadyExists =>
+            {
                 return Err(LogStoreError::AlreadyExists(file_name));
             }
-            Err(source) => return Err(LogStoreError::Io { path, source }),
+            Err(error) => return Err(error.into()),
         };
-        if let Err(e) = file
-            .write_all(source.as_bytes())
-            .and_then(|()| file.sync_all())
-        {
-            if let Err(remove) = fs::remove_file(&path) {
-                eprintln!("failed to remove partial log {}: {remove}", path.display());
-            }
-            return Err(LogStoreError::Io { path, source: e });
-        }
-
-        let log = Log::from_path(path)?;
         Ok(self.logs.entry(file_name).insert_entry(log).into_mut())
     }
 }
 
-// TODO(human): Add Documentation
-fn scaffold(title: &str) -> String {
-    // NOTE: a JSON string is a valid YAML double-quoted scalar, so this escapes colons and quotes in titles
-    let title = serde_json::to_string(title).expect("serializing a str can't fail");
-    format!(
-        "---
-title: {title}
-tags:
+/// Returns a file slug from a title
+fn slugify(title: &str) -> String {
+    let mut slug = String::new();
 
-log:
-  status: Backlog
-  rating:
-  played_platform:
-  started:
-  finished:
-  achievement_percent:
-  hours_played:
-  revisit:
+    for ch in deunicode::deunicode(title).chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if ch == '\'' {
+            continue;
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    if slug.ends_with('-') {
+        slug.pop();
+    }
 
-provider_ids:
-  steam:
-  igdb:
----
-"
-    )
+    slug
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::logs::Status;
+    use crate::logs::LogState;
     use crate::logs::error::{LogParseError, LogReadError};
     use tempfile::{TempDir, tempdir};
 
@@ -415,7 +372,10 @@ mod tests {
         ] {
             let error = store.save("invalid.md", source.into(), old).unwrap_err();
             assert!(
-                matches!(error, LogStoreError::InvalidSource(LogParseError(_))),
+                matches!(
+                    error,
+                    LogStoreError::Write(LogWriteError::InvalidSource(LogParseError(_)))
+                ),
                 "{source:?}: {error:?}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), old, "{source:?}");
@@ -612,11 +572,33 @@ mod tests {
                 "---\ntitle: A\n---\n",
             )
             .unwrap_err();
-        assert!(matches!(error, LogStoreError::Conflict(name) if name == "a.md"));
+        assert!(
+            matches!(error, LogStoreError::Write(LogWriteError::Conflict(name)) if name == "a.md")
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "---\ntitle: Edited elsewhere\n---\n"
         );
+    }
+
+    // TODO(human): Add Documentation
+    #[test]
+    fn save_after_reload_checks_the_editors_original_source() {
+        let original = "---\ntitle: A\n---\n";
+        let (_tmp, mut store, path) = store_with("a.md", original);
+        let external = "---\ntitle: Edited elsewhere\n---\n";
+        fs::write(&path, external).unwrap();
+        assert_eq!(store.reload("a.md").unwrap(), Reload::Changed);
+
+        let error = store
+            .save("a.md", "---\ntitle: Mine\n---\n".into(), original)
+            .unwrap_err();
+
+        assert!(
+            matches!(error, LogStoreError::Write(LogWriteError::Conflict(name)) if name == "a.md")
+        );
+        assert_eq!(store.get("a.md").unwrap().source(), Some(external));
+        assert_eq!(fs::read_to_string(path).unwrap(), external);
     }
 
     #[test]
@@ -631,7 +613,9 @@ mod tests {
                 "---\ntitle: A\n---\n",
             )
             .unwrap_err();
-        assert!(matches!(error, LogStoreError::Conflict(name) if name == "a.md"));
+        assert!(
+            matches!(error, LogStoreError::Write(LogWriteError::Conflict(name)) if name == "a.md")
+        );
         assert!(!path.exists());
     }
 
@@ -711,7 +695,7 @@ mod tests {
 
     // TODO(human): Add Documentation
     #[test]
-    fn create_writes_a_backlog_scaffold_named_after_the_title() {
+    fn create_trims_the_title_and_indexes_the_log_by_slug() {
         let tmp = tempdir().unwrap();
         let dir = tmp.path();
         let mut store = LogStore::from_dir(dir).unwrap();
@@ -720,13 +704,7 @@ mod tests {
         assert_eq!(log.file_name(), "okami-hd-edition.md");
         let meta = log.metadata().unwrap();
         assert_eq!(meta.title.as_deref(), Some("Ōkami: \"HD\" Edition"));
-        assert_eq!(meta.details.status, Some(Status::Backlog));
-        assert_eq!(meta.details.rating, None);
-        assert_eq!(meta.tags, None);
-
-        let on_disk = fs::read_to_string(dir.join("okami-hd-edition.md")).unwrap();
-        assert_eq!(Some(on_disk.as_str()), log.source());
-        assert!(on_disk.contains("\n  status: Backlog\n"), "{on_disk}");
+        assert!(dir.join("okami-hd-edition.md").is_file());
         assert!(store.get("okami-hd-edition.md").is_some());
     }
 
@@ -763,6 +741,7 @@ mod tests {
 
         let error = store.create("Hades").unwrap_err();
         assert!(matches!(error, LogStoreError::AlreadyExists(name) if name == "hades.md"));
+        assert!(store.is_empty());
         assert_eq!(
             fs::read_to_string(dir.join("hades.md")).unwrap(),
             "written elsewhere"
@@ -814,5 +793,43 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, LogStoreError::DirectoryMissing(path) if path == dir));
         assert!(!dir.exists());
+    }
+
+    // slugify
+
+    #[test]
+    fn slugify_lowercases_and_joins_words_with_dashes() {
+        assert_eq!(slugify("Hollow Knight"), "hollow-knight");
+        assert_eq!(slugify("007 First Light"), "007-first-light");
+    }
+
+    #[test]
+    fn slugify_collapses_punctuation_and_trims_dashes() {
+        assert_eq!(
+            slugify("  World of Warcraft: Midnight!! "),
+            "world-of-warcraft-midnight"
+        );
+        assert_eq!(
+            slugify("Half-Life 2 -- Episode One"),
+            "half-life-2-episode-one"
+        );
+    }
+
+    #[test]
+    fn slugify_drops_apostrophes() {
+        assert_eq!(slugify("Assassin's Creed"), "assassins-creed");
+        assert_eq!(slugify("Baldur\u{2019}s Gate 3"), "baldurs-gate-3");
+    }
+
+    #[test]
+    fn slugify_transliterates_non_ascii() {
+        assert_eq!(slugify("Ōkami"), "okami");
+        assert_eq!(slugify("Pokémon Café"), "pokemon-cafe");
+    }
+
+    #[test]
+    fn slugify_of_only_punctuation_is_empty() {
+        assert_eq!(slugify(""), "");
+        assert_eq!(slugify(" !?- "), "");
     }
 }
