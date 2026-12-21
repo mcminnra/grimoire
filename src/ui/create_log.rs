@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder;
@@ -5,15 +7,15 @@ use gpui_kit::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div,
 };
 
-use crate::error::AppError;
-use crate::logs::Logs;
+use crate::app::Logs;
+use crate::logs::LogStoreError;
 use crate::theme::{EMBER_400, color};
 
 // TODO(human): Add Documentation
 pub struct CreateLog {
     logs: Entity<Logs>,
     input: Entity<InputState>,
-    error: Option<AppError>,
+    error: Option<LogStoreError>,
 }
 
 impl CreateLog {
@@ -32,7 +34,7 @@ impl CreateLog {
     }
 
     // TODO(human): Add Documentation
-    pub fn submit(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub fn submit(&mut self, cx: &mut Context<Self>) -> Option<OsString> {
         let title = self.input.read(cx).value();
         match self.logs.update(cx, |logs, cx| logs.create(&title, cx)) {
             Ok(file_name) => Some(file_name),

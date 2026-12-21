@@ -8,7 +8,8 @@ use gpui_kit::{
 };
 
 use super::display::{rating_value_color, status_color, status_label};
-use crate::logs::{Log, Logs, Status};
+use crate::app::Logs;
+use crate::logs::{Log, Status};
 use crate::theme::{BONE_300, INK_700, color};
 
 // TODO(human): Add Documentation
@@ -249,10 +250,10 @@ impl StatsPage {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let store = self.logs.read(cx).store();
-        let total = store.logs().len();
-        let counts = status_counts(store.logs().values());
-        let ratings = average_rating_by_tag(store.logs().values());
+        let logs = self.logs.read(cx);
+        let total = logs.len();
+        let counts = status_counts(logs.iter());
+        let ratings = average_rating_by_tag(logs.iter());
         self.statuses.update(cx, |table, cx| {
             *table.delegate_mut() = StatusTable { counts, total };
             table.refresh(cx);
@@ -305,7 +306,7 @@ mod tests {
             .map(|(name, frontmatter)| {
                 let path = dir.join(name);
                 fs::write(&path, format!("---\ntitle: {name}\n{frontmatter}---\n")).unwrap();
-                Log::load(path).unwrap()
+                Log::from_path(path).unwrap()
             })
             .collect()
     }

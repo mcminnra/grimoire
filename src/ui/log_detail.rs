@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use super::display::{log_title, rating_color, status_color, status_label};
-use crate::logs::Log;
+use crate::logs::{Log, LogState};
 use crate::theme::{ARCANE_800, BONE_100, BONE_300, color};
 
 // TODO(human): Add Documentation
@@ -58,9 +58,10 @@ pub fn render(
     .into_iter()
     .flatten()
     .collect();
-    let text = match &log.content {
-        Ok(content) => &content.body,
-        Err(_) => &log.source,
+    let text = match &log.state {
+        LogState::Valid { content, .. } => content.body.clone(),
+        LogState::Unparseable { source, .. } => source.clone(),
+        LogState::Unreadable(error) => error.to_string(),
     };
     let tags = metadata
         .and_then(|metadata| metadata.tags.clone())
@@ -77,7 +78,7 @@ pub fn render(
                     div()
                         .text_3xl()
                         .font_weight(FontWeight::BOLD)
-                        .child(log_title(log).to_owned()),
+                        .child(log_title(log)),
                 )
                 .child(
                     Button::new("edit-log")
@@ -125,6 +126,6 @@ pub fn render(
             div()
                 .line_height(relative(1.625))
                 .text_color(color(BONE_100))
-                .child(text.clone()),
+                .child(text),
         )
 }

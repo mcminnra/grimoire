@@ -1,0 +1,1 @@
+- [ ] Track source versions across edits and reloads so a failed read or a new edit never loses the previous source.

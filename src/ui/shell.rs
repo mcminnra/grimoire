@@ -9,8 +9,7 @@ use gpui_kit::{
 
 use super::games::GamesPage;
 use super::stats::StatsPage;
-use crate::error::AppError;
-use crate::logs::{LogEvent, Logs};
+use crate::app::{LogEvent, Logs};
 use crate::theme::{BONE_50, EMBER_100, EMBER_800, EMBER_900, INK_900, color};
 
 // TODO(human): Add Documentation
@@ -36,7 +35,7 @@ pub struct Shell {
     page: Page,
     games: Entity<GamesPage>,
     stats: Entity<StatsPage>,
-    error: Option<AppError>,
+    error: Option<SharedString>,
     _subscription: Subscription,
 }
 
@@ -44,10 +43,13 @@ impl Shell {
     // TODO(human): Add Documentation
     pub fn new(logs: Entity<Logs>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscription = cx.subscribe(&logs, |this, _, event, cx| {
-            if let LogEvent::Error(error) = event {
-                this.error = Some(error.clone());
-                cx.notify();
-            }
+            let message = match event {
+                LogEvent::Changed(_) => return,
+                LogEvent::StoreError(error) => error.to_string(),
+                LogEvent::WatchError(error) => format!("log watcher: {error}"),
+            };
+            this.error = Some(message.into());
+            cx.notify();
         });
         Self {
             page: Page::Games,
@@ -96,7 +98,7 @@ impl Shell {
                 .text_color(color(EMBER_100))
                 .border_b_1()
                 .border_color(color(EMBER_800))
-                .child(div().child(error.to_string()))
+                .child(div().child(error.clone()))
                 .child(
                     Button::new("dismiss-error")
                         .ghost()

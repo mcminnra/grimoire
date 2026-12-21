@@ -1,5 +1,6 @@
+// TODO(human): Add Documentation
+mod app;
 mod atomic_write;
-mod error;
 mod logs;
 mod settings;
 mod theme;
@@ -10,7 +11,8 @@ use gpui_kit::{
     AppContext, Bounds, KeyBinding, Menu, MenuItem, WindowBounds, WindowOptions, actions, px, size,
 };
 
-use logs::{LogStore, Logs, start_watcher};
+use app::Logs;
+use logs::LogStore;
 use settings::Settings;
 use ui::{Save, Shell};
 
@@ -20,7 +22,7 @@ fn main() {
     // Init settings and store
     // TODO: Eventially settings need a first run experience here
     let settings = Settings::new().unwrap_or_else(|e| panic!("failed to fetch settings: {e}"));
-    let store = LogStore::load(&settings.logs_dir)
+    let store = LogStore::from_dir(&settings.logs_dir)
         .unwrap_or_else(|e| panic!("failed to load log store: {e}"));
 
     gpui_kit::application()
@@ -52,11 +54,12 @@ fn main() {
             })
             .detach();
 
-            let logs = cx.new(|_| Logs::new(store));
             // TODO: Recover from a failed watch more gracefully. For now the store would drift from disk unnoticed, so we hard fail on it.
-            if let Err(e) = start_watcher(&logs, &settings.logs_dir, cx) {
-                panic!("failed to watch {}: {e}", settings.logs_dir.display());
-            }
+            let logs = cx.new(|cx| {
+                Logs::new(store, cx).unwrap_or_else(|e| {
+                    panic!("failed to watch {}: {e}", settings.logs_dir.display())
+                })
+            });
 
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

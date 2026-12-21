@@ -1,35 +1,73 @@
-//! Log-specific errors
+//! Log and LogStore errors
 
+use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// Error that prevents a log from loading into Grimoire
+/// Error that prevents a log from loading source text
 #[derive(Debug, thiserror::Error)]
-pub enum LogLoadError {
-    #[error("not a markdown file: {}", .0.display())]
-    NotMarkdown(PathBuf),
+pub enum LogReadError {
+    #[error("log file not found: {}", .0.display())]
+    NotFound(PathBuf),
     #[error("not a regular file: {}", .0.display())]
     NotAFile(PathBuf),
-    #[error("log file name is not valid UTF-8: {}", .0.display())]
-    NonUtf8Name(PathBuf),
+    #[error("not a markdown file: {}", .0.display())]
+    NotMarkdown(PathBuf),
     #[error("could not read {}: {source}", .path.display())]
     Io { path: PathBuf, source: io::Error },
 }
 
-impl LogLoadError {
-    /// Returns whether whether a `LogLoadError` is not a log
-    ///
-    /// A markdown with a Non-Utf8 name might be a valid log valid in format, but Grimoire doesn't support it it's file name.
-    pub fn is_not_a_log(&self) -> bool {
-        match self {
-            Self::NotMarkdown(_) | Self::NotAFile(_) => true,
-            Self::NonUtf8Name(_) => false,
-            Self::Io { source, .. } => source.kind() == io::ErrorKind::NotFound,
+/// Error that prevents source text from being parsed
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct LogParseError(pub String);
+
+/// Error from store performing operations on the collection
+#[derive(Debug, thiserror::Error)]
+pub enum LogStoreError {
+    #[error("log directory not found: {}", .0.display())]
+    DirectoryMissing(PathBuf),
+    #[error("no log named {}", .0.display())]
+    NotFound(OsString),
+    #[error("{} changed on disk since it was loaded", .0.display())]
+    Conflict(OsString),
+    #[error("a log named {} already exists", .0.display())]
+    AlreadyExists(OsString),
+    #[error("title {0:?} has no letters or numbers to name a file with")]
+    InvalidTitle(String),
+    /// A save was rejected because the new source's metadata can't be read. Nothing was written.
+    #[error("{0}")]
+    InvalidSource(#[source] LogParseError),
+    #[error("{0}")]
+    Read(#[from] LogReadError),
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
+impl LogStoreError {
+    /// Map `io` errors to more specific `LogStoreError`
+    pub(super) fn from_io(path: &Path, source: io::Error) -> Self {
+        match source.kind() {
+            io::ErrorKind::NotFound => Self::DirectoryMissing(path.to_owned()),
+            _ => Self::Io {
+                path: path.to_owned(),
+                source,
+            },
         }
     }
 }
 
-/// Error that prevents a log from being parsed into Grimoire's format
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct LogParseError(pub String);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn io_errors_keep_their_message() {
+        let path = Path::new("games");
+        let source = io::Error::new(io::ErrorKind::PermissionDenied, "disk on fire");
+        let error = LogStoreError::from_io(path, source);
+        assert_eq!(error.to_string(), "games: disk on fire");
+        assert!(matches!(error, LogStoreError::Io { path: dir, source }
+            if dir == path && source.kind() == io::ErrorKind::PermissionDenied));
+    }
+}

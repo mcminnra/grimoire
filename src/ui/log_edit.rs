@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
@@ -7,8 +9,8 @@ use gpui_kit::{
     Render, Styled, Subscription, Window, actions, div,
 };
 
-use crate::error::AppError;
-use crate::logs::{LogEvent, Logs};
+use crate::app::{LogEvent, Logs, OnDisk};
+use crate::logs::LogStoreError;
 use crate::theme::{BONE_300, EMBER_100, EMBER_900, color};
 
 actions!(grimoire, [Save]);
@@ -28,16 +30,9 @@ enum Phase {
 }
 
 // TODO(human): Add Documentation
-enum OnDisk {
-    Gone,
-    Unreadable(String),
-    Source(String),
-}
-
-// TODO(human): Add Documentation
 pub struct LogEdit {
     logs: Entity<Logs>,
-    file_name: String,
+    file_name: OsString,
     phase: Phase,
     loaded: String,
     textarea: Entity<TextareaState>,
@@ -52,7 +47,7 @@ impl LogEdit {
     // TODO(human): Add Documentation
     pub fn new(
         logs: Entity<Logs>,
-        file_name: String,
+        file_name: OsString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -83,18 +78,8 @@ impl LogEdit {
     }
 
     // TODO(human): Add Documentation
-    fn read_disk(&mut self, cx: &mut Context<Self>) -> Result<OnDisk, AppError> {
-        let file_name = self.file_name.clone();
-        self.logs
-            .update(cx, |logs, cx| logs.reload(&file_name, cx))?;
-        let store = self.logs.read(cx).store();
-        if let Some(error) = store.unreadable(&file_name) {
-            return Ok(OnDisk::Unreadable(error.to_string()));
-        }
-        Ok(match store.get(&file_name) {
-            None => OnDisk::Gone,
-            Some(log) => OnDisk::Source(log.source.clone()),
-        })
+    fn read_disk<'a>(&self, cx: &'a mut Context<Self>) -> Result<OnDisk<'a>, LogStoreError> {
+        Logs::read_disk(&self.logs, &self.file_name, cx)
     }
 
     // TODO(human): Add Documentation
@@ -109,12 +94,12 @@ impl LogEdit {
             Ok(OnDisk::Gone) => self.phase = Phase::Gone,
             Ok(OnDisk::Unreadable(error)) => {
                 self.phase = Phase::Unreadable;
-                self.message = Some(error);
+                self.message = Some(error.to_string());
             }
             Ok(OnDisk::Source(source)) => {
-                self.loaded = source.clone();
+                self.loaded = source.to_owned();
                 self.textarea.update(cx, |textarea, cx| {
-                    textarea.set_value(source, window, cx);
+                    textarea.set_value(self.loaded.clone(), window, cx);
                     textarea.focus(window, cx);
                 });
                 self.phase = Phase::Ready;
@@ -128,9 +113,10 @@ impl LogEdit {
         if self.phase != Phase::Ready {
             return;
         }
+        let dirty = self.dirty(cx);
         match self.read_disk(cx) {
             Ok(OnDisk::Source(source)) if source == self.loaded => {}
-            Ok(_) if self.dirty(cx) => {
+            Ok(_) if dirty => {
                 self.stale = true;
                 cx.notify();
             }
@@ -158,8 +144,8 @@ impl LogEdit {
                 self.loaded = source;
                 cx.emit(LogEditEvent::Close);
             }
-            // NOTE: `InvalidLog` lands in `message` with the YAML error, the draft stays so it can be fixed
-            Err(AppError::Conflict(_)) => self.stale = true,
+            // NOTE: `InvalidSource` lands in `message` with the YAML error, the draft stays so it can be fixed
+            Err(LogStoreError::Conflict(_)) => self.stale = true,
             Err(e) => self.message = Some(e.to_string()),
         }
         cx.notify();
@@ -176,7 +162,7 @@ impl LogEdit {
             .text_color(color(EMBER_100))
             .child(format!(
                 "{} changed on disk. Reload to see it and discard your edits.",
-                self.file_name
+                self.file_name.display()
             ))
             .child(
                 Button::new("reload")
@@ -202,9 +188,9 @@ impl Render for LogEdit {
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_sm()
                 .into_any_element(),
-            Phase::Gone => notice(format!("{} was deleted on disk.", self.file_name)),
-            Phase::Unreadable => notice(format!("{} can't be read.", self.file_name)),
-            Phase::Failed => notice(format!("Could not load {}.", self.file_name)),
+            Phase::Gone => notice(format!("{} was deleted on disk.", self.file_name.display())),
+            Phase::Unreadable => notice(format!("{} can't be read.", self.file_name.display())),
+            Phase::Failed => notice(format!("Could not load {}.", self.file_name.display())),
         };
         let ready = self.phase == Phase::Ready;
 

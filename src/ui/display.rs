@@ -4,10 +4,10 @@ use crate::logs::{Log, Rating, Status};
 use crate::theme::{ARCANE_300, GOLD_300, color};
 
 // TODO(human): Add Documentation
-pub fn log_title(log: &Log) -> &str {
+pub fn log_title(log: &Log) -> String {
     log.metadata()
-        .and_then(|metadata| metadata.title.as_deref())
-        .unwrap_or_else(|| log.file_name())
+        .and_then(|metadata| metadata.title.clone())
+        .unwrap_or_else(|| log.file_name().display().to_string())
 }
 
 // TODO(human): Add Documentation
@@ -66,8 +66,8 @@ mod tests {
         let path = tmp.path().join("a.md");
         for frontmatter in ["", "tags: [a]\n", "title: null\n", "title: [a]\n"] {
             fs::write(&path, format!("---\n{frontmatter}---\n")).unwrap();
-            let log = Log::load(path.clone()).unwrap();
-            assert!(log.content.is_ok(), "{frontmatter:?}");
+            let log = Log::from_path(path.clone()).unwrap();
+            assert!(log.content().is_some(), "{frontmatter:?}");
             assert_eq!(log_title(&log), "a.md", "{frontmatter:?}");
         }
     }
@@ -78,7 +78,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("a.md");
         fs::write(&path, "no fence").unwrap();
-        let log = Log::load(path).unwrap();
+        let log = Log::from_path(path).unwrap();
         assert_eq!(log_title(&log), "a.md");
         let log = log.with_source("---\ntitle: A\n---\n".into());
         assert_eq!(log_title(&log), "A");

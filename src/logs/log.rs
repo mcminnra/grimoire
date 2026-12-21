@@ -2,81 +2,141 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use super::error::{LogLoadError, LogParseError};
+use super::error::{LogParseError, LogReadError};
 use super::frontmatter::{parse_frontmatter, split_frontmatter};
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Log {
     path: PathBuf,
-    file_name: String, // NOTE: This is a log's unique key other systems will pin to. e.g. `007-first-light.md`
-    /// Full file contents
-    pub source: String,
-    pub content: Result<LogContent, LogParseError>,
+    pub state: LogState,
+}
+
+#[derive(Debug)]
+pub enum LogState {
+    Unreadable(LogReadError),
+    Unparseable {
+        source: String,
+        error: LogParseError,
+    },
+    Valid {
+        source: String,
+        content: LogContent,
+    },
 }
 
 impl Log {
-    /// Loads and parses the log file at `path`.
+    // TODO(human): Update stale documentation
+    /// Reads and parses the log at `path`.
+    ///
+    /// I/O failures other than [`io::ErrorKind::NotFound`], including invalid UTF-8 in the file contents, produce a log in [`LogState::Unreadable`]. A parse failure produces a log in [`LogState::Unparseable`].
     ///
     /// # Errors
     ///
-    /// - [`LogLoadError::NotAFile`] if path is not a file
-    /// - [`LogLoadError::Io`] if path is unable to be read
-    /// - Propigates [`LogLoadError::NotMarkdown`] if file name is missing `.md` extension
-    /// - Propigates [`LogLoadError::NonUtf8Name`] if file name is not valid UTF8
-    pub fn load(path: PathBuf) -> Result<Self, LogLoadError> {
-        let file_name = validate_file_name(&path)?.to_owned();
-        let read = fs::metadata(&path).and_then(|meta| {
-            if meta.is_file() {
-                fs::read_to_string(&path).map(Some)
-            } else {
-                Ok(None)
-            }
-        });
+    /// - [`LogReadError::NotMarkdown`] if the file name lacks a `.md` extension.
+    /// - [`LogReadError::NotAFile`] if `path` points to something other than a regular file.
+    /// - [`LogReadError::Io`] if the file is missing or disappears during the read.
+    pub fn from_path(path: PathBuf) -> Result<Self, LogReadError> {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            return Err(LogReadError::NotMarkdown(path));
+        }
+
+        let read = match fs::metadata(&path) {
+            Err(error) => Err(error),
+            Ok(meta) if !meta.is_file() => return Err(LogReadError::NotAFile(path)),
+            Ok(_) => fs::read_to_string(&path),
+        };
 
         match read {
-            Ok(Some(source)) => Ok(Self::from_source(path, file_name, source)),
-            Ok(None) => Err(LogLoadError::NotAFile(path)),
-            Err(source) => Err(LogLoadError::Io { path, source }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Err(LogReadError::NotFound(path))
+            }
+            Err(error) => {
+                let error = LogReadError::Io {
+                    path: path.clone(),
+                    source: error,
+                };
+                Ok(Self {
+                    path,
+                    state: LogState::Unreadable(error),
+                })
+            }
+            Ok(source) => Ok(Self::from_source(path, source)),
         }
     }
 
-    /// Parses `source` into a log
-    fn from_source(path: PathBuf, file_name: String, source: String) -> Self {
+    /// Returns a new log with the same path and freshly parsed `source`.
+    pub fn with_source(&self, source: String) -> Self {
+        Self::from_source(self.path.clone(), source)
+    }
+
+    /// Parses `source` into a log at `path`
+    fn from_source(path: PathBuf, source: String) -> Self {
         let content = split_frontmatter(&source).and_then(|(frontmatter, body)| {
             let metadata = parse_frontmatter(&frontmatter)?;
             Ok(LogContent { metadata, body })
         });
-        Self {
-            path,
-            file_name,
-            source,
-            content,
-        }
+        let state = match content {
+            Ok(content) => LogState::Valid { source, content },
+            Err(error) => LogState::Unparseable { source, error },
+        };
+        Self { path, state }
     }
 
-    /// Updates the `source` of the log and reparses
-    pub fn with_source(&self, source: String) -> Self {
-        Self::from_source(self.path.clone(), self.file_name.clone(), source)
-    }
-
-    /// Returns the path to the file on disk.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Returns the file name to fle on disk
-    pub fn file_name(&self) -> &str {
-        &self.file_name
+    pub fn file_name(&self) -> &OsStr {
+        self.path
+            .file_name()
+            .expect("a markdown path has a file name")
     }
 
-    /// Returns log metadata if it parsed correctly, none otherwise
+    pub fn source(&self) -> Option<&str> {
+        match &self.state {
+            LogState::Unreadable(_) => None,
+            LogState::Unparseable { source, .. } | LogState::Valid { source, .. } => Some(source),
+        }
+    }
+
+    pub fn content(&self) -> Option<&LogContent> {
+        match &self.state {
+            LogState::Valid { content, .. } => Some(content),
+            _ => None,
+        }
+    }
+
     pub fn metadata(&self) -> Option<&LogMetadata> {
-        self.content.as_ref().ok().map(|content| &content.metadata)
+        self.content().map(|content| &content.metadata)
+    }
+
+    // Checks to see if this log is in the same state as other
+    pub(super) fn same_state(&self, other: &Self) -> bool {
+        match (&self.state, &other.state) {
+            (
+                LogState::Unreadable(LogReadError::Io { source: a, .. }),
+                LogState::Unreadable(LogReadError::Io { source: b, .. }),
+            ) => a.kind() == b.kind() && a.raw_os_error() == b.raw_os_error(),
+            _ => self.source() == other.source(),
+        }
+    }
+
+    // Gets error if it exists
+    pub fn error(&self) -> Option<&dyn std::error::Error> {
+        match &self.state {
+            LogState::Unreadable(error) => Some(error),
+            LogState::Unparseable { error, .. } => Some(error),
+            LogState::Valid { .. } => None,
+        }
     }
 }
 
@@ -203,24 +263,6 @@ pub struct ProviderIds {
     pub igdb: Option<u64>,
 }
 
-/// Returns valid filename
-///
-/// # Errors
-///
-/// - [LogLoadError::NotMarkdown] if file name is missing `.md` extension
-/// - [LogLoadError::NonUtf8Name] if file name is not valid UTF8
-fn validate_file_name(path: &Path) -> Result<&str, LogLoadError> {
-    if !path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-    {
-        return Err(LogLoadError::NotMarkdown(path.to_owned()));
-    }
-    path.file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(|| LogLoadError::NonUtf8Name(path.to_owned()))
-}
-
 /// Returns a file slug from a title
 pub(super) fn slugify(title: &str) -> String {
     let mut slug = String::new();
@@ -244,7 +286,6 @@ pub(super) fn slugify(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io;
     use tempfile::tempdir;
 
     // Helpers
@@ -252,25 +293,29 @@ mod tests {
     /// Creates dummy log with supplied `frontmatter`.
     fn parse(frontmatter: &str) -> Log {
         let source = format!("---\n{frontmatter}---\nbody");
-        Log::from_source("logs/test.md".into(), "test.md".into(), source)
+        Log::from_source("logs/test.md".into(), source)
     }
 
     /// Creates dummy log with supplied `frontmatter` and asserts it loaded without an error.
     fn parse_ok(frontmatter: &str) -> Log {
         let log = parse(frontmatter);
-        assert!(log.content.is_ok(), "{frontmatter:?}: {:?}", log.content);
+        assert!(
+            matches!(log.state, LogState::Valid { .. }),
+            "{frontmatter:?}: {:?}",
+            log.state
+        );
         log
     }
 
-    /// Returns whether `error` is a [`LogError::Parse`] whose message contains `check_message`.
-    fn is_parse_error(error: Option<&LogParseError>, check_message: &str) -> bool {
-        matches!(error, Some(LogParseError(message)) if message.contains(check_message))
+    // Checks to ensure parse error matches `check_message`
+    fn is_parse_error(state: &LogState, check_message: &str) -> bool {
+        matches!(state, LogState::Unparseable { error: LogParseError(message), .. } if message.contains(check_message))
     }
 
     // Log loading
 
     #[test]
-    fn log_load_reads_and_parses_a_file() {
+    fn log_from_path_reads_and_parses_a_file() {
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("hollow-knight.md");
         let source = "---
@@ -289,10 +334,10 @@ Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alo
 ";
         fs::write(&path, source).unwrap();
 
-        let log = Log::load(path.clone()).unwrap();
+        let log = Log::from_path(path.clone()).unwrap();
         assert_eq!(log.path(), path);
         assert_eq!(log.file_name(), "hollow-knight.md");
-        assert_eq!(log.source, source);
+        assert_eq!(log.source(), Some(source));
 
         let meta = log.metadata().unwrap();
         assert_eq!(meta.title.as_deref(), Some("Hollow Knight"));
@@ -300,13 +345,13 @@ Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alo
         assert_eq!(meta.details.rating.map(Rating::get), Some(5));
         assert_eq!(meta.details.finished, Some(jiff::civil::date(2026, 2, 15)));
         assert_eq!(
-            log.content.as_ref().unwrap().body,
+            log.content().unwrap().body,
             "Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alone is worth the price.\n"
         );
     }
 
     #[test]
-    fn log_load_with_source_keeps_the_path_and_reparses() {
+    fn log_with_source_keeps_the_path_and_reparses() {
         let log = parse("title: Old\n").with_source("---\ntitle: New\n---\n".into());
         assert_eq!(log.path(), Path::new("logs/test.md"));
         assert_eq!(log.file_name(), "test.md");
@@ -314,33 +359,98 @@ Hallownest is a sprawling ruin that rewards patience. The Mantis Lords fight alo
     }
 
     #[test]
-    fn log_load_error_load_of_a_missing_file_is_an_io_error() {
-        let error = Log::load("/nonexistent/grimoire/a.md".into()).unwrap_err();
-        assert!(
-            matches!(&error, LogLoadError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound),
-            "{error:?}"
-        );
-        assert!(error.is_not_a_log());
+    fn log_from_path_reports_the_missing_path() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("missing.md");
+        let error = Log::from_path(path.clone()).unwrap_err();
+        assert!(matches!(error, LogReadError::NotFound(missing) if missing == path));
     }
 
     #[test]
-    fn log_load_error_load_of_non_utf8_contents_is_an_io_error() {
+    fn log_from_path_preserves_the_read_error_for_non_utf8_contents() {
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("a.md");
         fs::write(&path, b"\xff").unwrap();
-        let error = Log::load(path).unwrap_err();
-        assert!(matches!(error, LogLoadError::Io { .. }), "{error:?}");
-        assert!(!error.is_not_a_log());
+        let log = Log::from_path(path.clone()).unwrap();
+        assert_eq!(log.path(), path);
+        assert!(log.source().is_none());
+        assert!(log.metadata().is_none());
+        assert!(
+            matches!(&log.state, LogState::Unreadable(LogReadError::Io { source, .. }) if source.kind() == io::ErrorKind::InvalidData)
+        );
     }
 
     #[test]
-    fn log_load_error_load_of_a_directory_is_not_a_file() {
+    fn log_from_path_of_a_directory_is_not_a_file() {
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("dir.md");
         fs::create_dir(&path).unwrap();
-        let error = Log::load(path).unwrap_err();
-        assert!(matches!(error, LogLoadError::NotAFile(_)), "{error:?}");
-        assert!(error.is_not_a_log());
+        let error = Log::from_path(path).unwrap_err();
+        assert!(matches!(error, LogReadError::NotAFile(_)), "{error:?}");
+    }
+
+    #[test]
+    fn log_from_path_accepts_markdown_file_names() {
+        let tmp = tempdir().unwrap();
+        for name in [
+            "a.md",
+            "A.MD",
+            "a.Md",
+            "007-first-light.md",
+            ".hidden.md",
+            "a.sync-conflict-1.md",
+        ] {
+            let path = tmp.path().join(name);
+            fs::write(&path, "---\ntitle: A\n---\n").unwrap();
+            let log = Log::from_path(path).unwrap();
+            assert_eq!(log.file_name(), name);
+        }
+    }
+
+    #[test]
+    fn log_from_path_rejects_non_markdown_names_before_reading() {
+        for name in [
+            "a.txt",
+            "a.md.tmp",
+            ".syncthing.a.md.tmp",
+            ".md",
+            "md",
+            "",
+            "logs/..",
+        ] {
+            let error = Log::from_path(name.into()).unwrap_err();
+            assert!(
+                matches!(&error, LogReadError::NotMarkdown(path) if path == Path::new(name)),
+                "{name}: {error:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_from_path_preserves_non_utf8_file_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempdir().unwrap();
+        let name = OsStr::from_bytes(b"\xff.md");
+        let path = tmp.path().join(name);
+        match Log::from_path(path) {
+            Ok(log) => assert_eq!(log.file_name(), name),
+            Err(LogReadError::NotFound(path)) => assert_eq!(path.file_name(), Some(name)),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_from_path_accepts_non_utf8_directory_names() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join(OsStr::from_bytes(b"\xff")).join("a.md");
+        match Log::from_path(path.clone()) {
+            Ok(log) => assert_eq!(log.path(), path),
+            Err(LogReadError::NotFound(original)) => assert_eq!(original, path),
+            Err(error) => panic!("{error}"),
+        }
     }
 
     // Log parsing
@@ -367,7 +477,7 @@ provider_ids:
         let meta = log.metadata().unwrap();
 
         assert_eq!(log.path, PathBuf::from("logs/test.md"));
-        assert_eq!(log.file_name, "test.md");
+        assert_eq!(log.file_name(), "test.md");
         assert_eq!(meta.title.as_deref(), Some("World of Warcraft: Midnight"));
         assert_eq!(
             meta.tags.as_deref(),
@@ -379,7 +489,7 @@ provider_ids:
         assert_eq!(meta.details.hours_played, Some(120.0));
         assert_eq!(meta.details.revisit, Some(true));
         assert_eq!(meta.provider_ids.steam, Some(12345));
-        assert_eq!(log.content.as_ref().unwrap().body, "body");
+        assert_eq!(log.content().unwrap().body, "body");
     }
 
     #[test]
@@ -426,7 +536,7 @@ provider_ids:
         assert_eq!(details.rating, None);
         assert_eq!(details.played_platform.as_deref(), Some("PC"));
         assert_eq!(details.hours_played, Some(12.0));
-        assert_eq!(log.content.as_ref().unwrap().body, "body");
+        assert_eq!(log.content().unwrap().body, "body");
     }
 
     #[test]
@@ -441,7 +551,7 @@ provider_ids:
             log.metadata().unwrap().details.rating.map(Rating::get),
             Some(3)
         );
-        assert_eq!(log.content.as_ref().unwrap().body, "body");
+        assert_eq!(log.content().unwrap().body, "body");
     }
 
     #[test]
@@ -449,7 +559,7 @@ provider_ids:
         for frontmatter in ["", "# just a comment\n", "\n\n"] {
             let log = parse_ok(frontmatter);
             assert_eq!(log.metadata().unwrap().title, None, "{frontmatter:?}");
-            assert_eq!(log.content.as_ref().unwrap().body, "body");
+            assert_eq!(log.content().unwrap().body, "body");
         }
     }
 
@@ -477,8 +587,12 @@ provider_ids:
     #[test]
     fn log_parse_error_malformed_yaml_has_no_body() {
         let log = parse("title: [unclosed\n");
-        let Err(LogParseError(message)) = &log.content else {
-            panic!("expected parse error, got {:?}", log.content);
+        let LogState::Unparseable {
+            error: LogParseError(message),
+            ..
+        } = &log.state
+        else {
+            panic!("expected parse error, got {:?}", log.state);
         };
         assert!(message.contains("line 2"), "{message}");
     }
@@ -487,34 +601,30 @@ provider_ids:
     fn log_parse_error_non_mapping_frontmatter() {
         let log = parse("- a\n");
         assert!(
-            matches!(log.content, Err(LogParseError(_))),
+            matches!(log.state, LogState::Unparseable { .. }),
             "{:?}",
-            log.content
+            log.state
         );
     }
 
     #[test]
     fn log_parse_error_missing_fence_has_no_body() {
-        let log = Log::from_source("logs/a.md".into(), "a.md".into(), "title: Foo\n".into());
+        let log = Log::from_source("logs/a.md".into(), "title: Foo\n".into());
         assert!(
-            is_parse_error(log.content.as_ref().err(), "missing frontmatter"),
+            is_parse_error(&log.state, "missing frontmatter"),
             "{:?}",
-            log.content
+            log.state
         );
-        assert_eq!(log.source, "title: Foo\n");
+        assert_eq!(log.source(), Some("title: Foo\n"));
     }
 
     #[test]
     fn log_parse_error_unclosed_fence_has_no_body() {
-        let log = Log::from_source(
-            "logs/a.md".into(),
-            "a.md".into(),
-            "---\ntitle: Foo\n".into(),
-        );
+        let log = Log::from_source("logs/a.md".into(), "---\ntitle: Foo\n".into());
         assert!(
-            is_parse_error(log.content.as_ref().err(), "never closed"),
+            is_parse_error(&log.state, "never closed"),
             "{:?}",
-            log.content
+            log.state
         );
     }
 
@@ -579,66 +689,6 @@ provider_ids:
             let log = parse_ok(&format!("log:\n  rating: {yaml}\n"));
             assert_eq!(log.metadata().unwrap().details.rating, None, "{yaml}");
         }
-    }
-
-    // validate_file_name
-
-    #[test]
-    fn validate_file_name_file_name_starts_with_numeric() {
-        let file_name = validate_file_name(Path::new("logs/007-first-light.md")).unwrap();
-        assert_eq!(file_name, "007-first-light.md");
-    }
-
-    #[test]
-    fn validate_file_name_only_md_names_are_logs() {
-        for path in [
-            "a.md",
-            "A.MD",
-            "a.Md",
-            "logs/007-first-light.md",
-            ".hidden.md",
-            "a.sync-conflict-1.md",
-        ] {
-            assert!(
-                validate_file_name(Path::new(path)).is_ok(),
-                "{path} should be a log"
-            );
-        }
-        for path in [
-            "a.txt",
-            "a.md.tmp",
-            ".syncthing.a.md.tmp",
-            ".md",
-            "md",
-            "",
-            "logs/..",
-        ] {
-            let error = validate_file_name(Path::new(path)).unwrap_err();
-            assert!(
-                matches!(error, LogLoadError::NotMarkdown(_)),
-                "{path}: {error:?}"
-            );
-        }
-    }
-
-    // NOTE: unix only since Windows paths can't be built from raw bytes
-    #[cfg(unix)]
-    #[test]
-    fn validate_file_name_non_utf8_file_name_is_an_error() {
-        use std::os::unix::ffi::OsStrExt;
-        let path = Path::new("logs").join(OsStr::from_bytes(b"\xff.md"));
-        let error = validate_file_name(&path).unwrap_err();
-        assert!(matches!(error, LogLoadError::NonUtf8Name(_)), "{error:?}");
-        assert!(!error.is_not_a_log());
-    }
-
-    // NOTE: unix only since Windows paths can't be built from raw bytes
-    #[cfg(unix)]
-    #[test]
-    fn validate_file_name_non_utf8_directory_is_fine() {
-        use std::os::unix::ffi::OsStrExt;
-        let path = Path::new(OsStr::from_bytes(b"\xff")).join("a.md");
-        assert_eq!(validate_file_name(&path).unwrap(), "a.md");
     }
 
     // slugify

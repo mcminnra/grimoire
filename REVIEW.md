@@ -1,15 +1,16 @@
 # Review
 
+- [ ] src/app.rs
+- [ ] src/app/logs.rs
+- [ ] src/app/watch.rs
 - [ ] src/atomic_write.rs
 - [X] src/logs.rs
 - [X] src/logs/error.rs
 - [ ] src/logs/frontmatter.rs
 - [X] src/logs/log.rs
 - [ ] src/logs/store.rs
-- [ ] src/logs/watch.rs
-- [ ] src/error.rs
 - [ ] src/main.rs (In-progress)
-- [x] src.settings.rs
+- [X] src/settings.rs
 - [ ] src/theme.rs
 - [ ] src/theme/palette.rs
 - [ ] src/ui.rs

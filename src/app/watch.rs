@@ -2,24 +2,24 @@
 //! Watches the log directory and reloads logs that change on disk.
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::Context;
 use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-use super::store::Logs;
-use crate::error::AppError;
+use super::logs::{LogEvent, Logs};
+use crate::logs::LogStoreError;
 
 /// How long a burst of events on one path has to settle before it's handled (decision 9).
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
 /// Keeps the log directory watch alive. Dropping it stops the watcher.
-pub struct LogWatcher {
+pub(super) struct LogWatcher {
     _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
 }
 
@@ -31,9 +31,9 @@ pub struct LogWatcher {
 /// # Errors
 ///
 /// - Propagates [`notify::Error`] if the watcher can't be created or `dir` can't be watched.
-pub fn watch(
+fn watch(
     dir: &Path,
-    on_change: impl Fn(Result<BTreeSet<String>, AppError>) + Send + 'static,
+    on_change: impl Fn(notify::Result<BTreeSet<OsString>>) + Send + 'static,
 ) -> notify::Result<LogWatcher> {
     // NOTE: FSEvents reports symlink-resolved paths, so match events against both spellings of the dir
     let mut dirs = vec![dir.to_owned()];
@@ -53,7 +53,7 @@ pub fn watch(
         }
         Err(errors) => {
             for e in errors {
-                on_change(Err(AppError::Io(format!("log watcher: {e}"))));
+                on_change(Err(e));
             }
         }
     };
@@ -72,25 +72,19 @@ pub fn watch(
 fn changed_file_names<'a>(
     dirs: &[PathBuf],
     paths: impl IntoIterator<Item = &'a PathBuf>,
-) -> BTreeSet<String> {
+) -> BTreeSet<OsString> {
     paths
         .into_iter()
         .filter(|path| {
             path.parent()
                 .is_some_and(|parent| dirs.iter().any(|dir| dir == parent))
         })
-        .filter_map(|path| match path.file_name().and_then(OsStr::to_str) {
-            Some(name) => Some(name.to_owned()),
-            None => {
-                eprintln!("skipping file with a non-UTF-8 name: {}", path.display());
-                None
-            }
-        })
+        .filter_map(|path| path.file_name().map(OsString::from))
         .collect()
 }
 
 // TODO(human): Add Documentation
-pub fn start_watcher(logs: &Entity<Logs>, dir: &Path, cx: &mut App) -> notify::Result<()> {
+pub(super) fn start_watcher(dir: &Path, cx: &mut Context<Logs>) -> notify::Result<LogWatcher> {
     let (tx, mut rx) = mpsc::unbounded();
     let watcher = watch(dir, move |batch| {
         // NOTE: the receiver only closes when the app shuts down
@@ -98,10 +92,8 @@ pub fn start_watcher(logs: &Entity<Logs>, dir: &Path, cx: &mut App) -> notify::R
             eprintln!("log watcher: app stopped listening: {e}");
         }
     })?;
-    logs.update(cx, |logs, _| logs.set_watcher(watcher));
 
-    let weak = logs.downgrade();
-    cx.spawn(async move |cx| {
+    cx.spawn(async move |weak, cx| {
         while let Some(batch) = rx.next().await {
             if weak.update(cx, |logs, cx| apply(logs, batch, cx)).is_err() {
                 break;
@@ -109,20 +101,25 @@ pub fn start_watcher(logs: &Entity<Logs>, dir: &Path, cx: &mut App) -> notify::R
         }
     })
     .detach();
-    Ok(())
+    Ok(watcher)
 }
 
 // TODO(human): Add Documentation
-fn apply(logs: &mut Logs, batch: Result<BTreeSet<String>, AppError>, cx: &mut Context<Logs>) {
+fn apply(logs: &mut Logs, batch: notify::Result<BTreeSet<OsString>>, cx: &mut Context<Logs>) {
     let file_names = match batch {
         Ok(file_names) => file_names,
-        Err(e) => return logs.report(e, cx),
+        Err(error) => {
+            eprintln!("log watcher: {error}");
+            cx.emit(LogEvent::WatchError(error));
+            return;
+        }
     };
     for file_name in file_names {
         if let Err(e) = logs.reload(&file_name, cx) {
             // NOTE: every other file in the batch would fail the same way, so report the missing dir once
-            let missing = matches!(e, AppError::LogDirMissing(_));
-            logs.report(e, cx);
+            let missing = matches!(e, LogStoreError::DirectoryMissing(_));
+            eprintln!("{e}");
+            cx.emit(LogEvent::StoreError(e));
             if missing {
                 break;
             }
@@ -136,7 +133,7 @@ mod tests {
 
     // TODO(human): Update stale documentation
     /// Runs [`log_keys`] for `/logs` over `paths`.
-    fn file_names(paths: &[&str]) -> Vec<String> {
+    fn file_names(paths: &[&str]) -> Vec<OsString> {
         let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         changed_file_names(&[PathBuf::from("/logs")], &paths)
             .into_iter()
@@ -157,6 +154,22 @@ mod tests {
     fn skips_other_dirs_and_subdirs() {
         let skipped = ["/other/a.md", "/logs/sub/a.md", "/logs"];
         assert!(file_names(&skipped).is_empty());
+    }
+
+    // TODO(human): Add Documentation
+    #[cfg(unix)]
+    #[test]
+    fn keeps_distinct_native_names_with_the_same_lossy_display() {
+        use std::os::unix::ffi::OsStringExt;
+        let dir = PathBuf::from("/logs");
+        let first = OsString::from_vec(b"\xfe.md".to_vec());
+        let second = OsString::from_vec(b"\xff.md".to_vec());
+        let paths = [dir.join(&first), dir.join(&second)];
+        assert_eq!(first.to_string_lossy(), second.to_string_lossy());
+        assert_eq!(
+            changed_file_names(&[dir], &paths),
+            BTreeSet::from([first, second])
+        );
     }
 
     #[test]

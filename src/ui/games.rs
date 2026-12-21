@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ffi::OsString;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -16,12 +17,13 @@ use super::create_log::CreateLog;
 use super::display::{log_title, rating_color, status_color, status_label};
 use super::log_detail;
 use super::log_edit::{LogEdit, LogEditEvent};
-use crate::logs::{Log, Logs, Rating, Status};
+use crate::app::Logs;
+use crate::logs::{Log, Rating, Status};
 use crate::theme::{BONE_300, EMBER_100, EMBER_400, INK_700, color};
 
 // TODO(human): Add Documentation
 struct Row {
-    file_name: String,
+    file_name: OsString,
     title: String,
     status: Option<Status>,
     rating: Option<Rating>,
@@ -32,7 +34,7 @@ impl From<&Log> for Row {
         let details = log.metadata().map(|metadata| &metadata.details);
         Self {
             file_name: log.file_name().to_owned(),
-            title: log_title(log).to_owned(),
+            title: log_title(log),
             status: details.and_then(|details| details.status),
             rating: details.and_then(|details| details.rating),
         }
@@ -134,7 +136,7 @@ pub struct GamesPage {
     table: Entity<TableState<GamesTable>>,
     filter_select: Entity<SelectState<Vec<&'static str>>>,
     filter: Filter,
-    selected: Option<String>,
+    selected: Option<OsString>,
     pane: Pane,
     _subscriptions: Vec<Subscription>,
 }
@@ -199,9 +201,7 @@ impl GamesPage {
         let mut rows: Vec<Row> = self
             .logs
             .read(cx)
-            .store()
-            .logs()
-            .values()
+            .iter()
             .map(Row::from)
             .filter(|row| self.filter.matches(row.status))
             .collect();
@@ -224,7 +224,7 @@ impl GamesPage {
     }
 
     // TODO(human): Add Documentation
-    fn select(&mut self, file_name: String, cx: &mut Context<Self>) {
+    fn select(&mut self, file_name: OsString, cx: &mut Context<Self>) {
         self.selected = Some(file_name);
         self.pane = Pane::Detail;
         self.refresh_rows(cx);
@@ -329,9 +329,10 @@ impl GamesPage {
         )
     }
 
+    // TODO(human): Add Documentation
     fn render_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let on_edit = cx.listener(|this, _: &ClickEvent, window, cx| this.open_editor(window, cx));
-        let logs = self.logs.read(cx).store();
+        let logs = self.logs.read(cx);
         let content = match &self.pane {
             Pane::Edit(editor) => return div().size_full().p_3().child(editor.clone()),
             Pane::Failed => v_flex()
@@ -342,15 +343,15 @@ impl GamesPage {
                         .mb_2()
                         .child("Failed logs"),
                 )
-                .children(logs.logs().values().filter_map(|log| {
-                    let error = log.content.as_ref().err()?;
+                .children(logs.iter().filter_map(|log| {
+                    let error = log.error()?;
                     Some(
                         v_flex()
                             .mb_4()
                             .child(
                                 div()
                                     .font_weight(FontWeight::BOLD)
-                                    .child(log.file_name().to_owned()),
+                                    .child(log.file_name().display().to_string()),
                             )
                             .child(
                                 div()
@@ -364,7 +365,7 @@ impl GamesPage {
                 .into_any_element(),
             Pane::Detail => match self.selected.as_ref().and_then(|name| logs.get(name)) {
                 Some(log) => log_detail::render(log, on_edit).into_any_element(),
-                None if logs.logs().is_empty() => div()
+                None if logs.is_empty() => div()
                     .text_color(color(BONE_300))
                     .child("No game logs yet. Add a .md file to the log directory.")
                     .into_any_element(),
@@ -386,14 +387,13 @@ impl GamesPage {
 }
 
 impl Render for GamesPage {
+    // TODO(human): Add Documentation
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let failed = self
             .logs
             .read(cx)
-            .store()
-            .logs()
-            .values()
-            .filter(|log| log.content.is_err())
+            .iter()
+            .filter(|log| log.error().is_some())
             .count();
         v_flex()
             .size_full()
